@@ -74,15 +74,29 @@ pub async fn models_request_version<H: Host>(
 }
 
 /// Returns the restored request, so the frontend can put it in its store
-/// without waiting for the change event to come back around.
+/// without waiting for the change event to come back around, and the version
+/// of what it held before, so the frontend can offer a way back.
 pub async fn models_restore_request_version<H: Host>(
     host: H,
     req: ModelsRestoreRequestVersionReq,
-) -> Result<AnyModel> {
+) -> Result<RestoredRequestVersion> {
     let source = host.update_source();
-    let restored =
+    let (restored, rescue) =
         host.query_manager().with_tx(|tx| tx.restore_request_version(&req.version_id, &source))?;
-    Ok(restored.into())
+    Ok(RestoredRequestVersion { request: restored.into(), rescue_version_id: rescue.id })
+}
+
+/// A new request beside the original with a version's content. Returns its id,
+/// as `models_duplicate` does.
+pub async fn models_duplicate_request_version<H: Host>(
+    host: H,
+    req: ModelsDuplicateRequestVersionReq,
+) -> Result<String> {
+    let source = host.update_source();
+    let copy = host
+        .query_manager()
+        .with_tx(|tx| tx.duplicate_request_version(&req.version_id, &source))?;
+    Ok(copy.id().to_string())
 }
 
 pub async fn models_websocket_events<H: Host>(

@@ -376,11 +376,24 @@ fn dispatch(
 
         "models_restore_request_version" => {
             let req: VersionIdReq = from_js(payload)?;
-            let restored = host
+            let (restored, rescue) = host
                 .queries
                 .with_tx(|tx| tx.restore_request_version(&req.version_id, source))
                 .map_err(js_error)?;
-            to_json(AnyModel::from(restored))
+            // The shape of `RestoredRequestVersion`, which the desktop returns
+            to_json(serde_json::json!({
+                "request": AnyModel::from(restored),
+                "rescueVersionId": rescue.id,
+            }))
+        }
+
+        "models_duplicate_request_version" => {
+            let req: VersionIdReq = from_js(payload)?;
+            let copy = host
+                .queries
+                .with_tx(|tx| tx.duplicate_request_version(&req.version_id, source))
+                .map_err(js_error)?;
+            to_json(copy.id().to_string())
         }
 
         "models_get_settings" => to_json(host.queries.connect().get_settings()),

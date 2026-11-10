@@ -153,34 +153,75 @@ impl<'a> WriteDb<'a> {
     /// captured first, so a restore is never the thing that loses an edit. The
     /// content being written already has a version — the one being restored —
     /// so this leaves no new row behind.
+    ///
+    /// Returns the restored request and that rescue version: what the request
+    /// held just before, which the frontend keeps as a point to return to.
     pub fn restore_request_version(
+        &self,
+        version_id: &str,
+        source: &UpdateSource,
+    ) -> Result<(AnyRequest, ModelVersion)> {
+        let version = self.get_model_version(version_id)?;
+        let live = self.get_any_request(&version.model_id)?;
+        let rescue = self.snapshot_request(&live, ModelVersionReason::Restore)?;
+
+        let restored = self.request_with_version_content(&live, &version)?;
+        let restored = match restored {
+            AnyRequest::HttpRequest(r) => {
+                AnyRequest::HttpRequest(self.upsert_http_request(&r, source)?)
+            }
+            AnyRequest::GrpcRequest(r) => {
+                AnyRequest::GrpcRequest(self.upsert_grpc_request(&r, source)?)
+            }
+            AnyRequest::WebsocketRequest(r) => {
+                AnyRequest::WebsocketRequest(self.upsert_websocket_request(&r, source)?)
+            }
+        };
+        Ok((restored, rescue))
+    }
+
+    /// Make a new request beside the original with a version's content.
+    ///
+    /// The version's content over the live request's placement (folder, sort
+    /// position, workspace), then the same duplicate every request gets: a new
+    /// id, just below the original, with a name that doesn't clash with its
+    /// siblings. The original is not touched.
+    pub fn duplicate_request_version(
         &self,
         version_id: &str,
         source: &UpdateSource,
     ) -> Result<AnyRequest> {
         let version = self.get_model_version(version_id)?;
         let live = self.get_any_request(&version.model_id)?;
-        self.snapshot_request(&live, ModelVersionReason::Restore)?;
+        Ok(match self.request_with_version_content(&live, &version)? {
+            AnyRequest::HttpRequest(r) => {
+                AnyRequest::HttpRequest(self.duplicate_http_request(&r, source)?)
+            }
+            AnyRequest::GrpcRequest(r) => {
+                AnyRequest::GrpcRequest(self.duplicate_grpc_request(&r, source)?)
+            }
+            AnyRequest::WebsocketRequest(r) => {
+                AnyRequest::WebsocketRequest(self.duplicate_websocket_request(&r, source)?)
+            }
+        })
+    }
 
-        let restored = apply_version_document(&live.to_value()?, &version.document);
+    /// The live request with a version's content laid over it, not yet written.
+    fn request_with_version_content(
+        &self,
+        live: &AnyRequest,
+        version: &ModelVersion,
+    ) -> Result<AnyRequest> {
+        let merged = apply_version_document(&live.to_value()?, &version.document);
         Ok(match live {
             AnyRequest::HttpRequest(_) => {
-                AnyRequest::HttpRequest(self.upsert_http_request(
-                    &serde_json::from_value::<HttpRequest>(restored)?,
-                    source,
-                )?)
+                AnyRequest::HttpRequest(serde_json::from_value::<HttpRequest>(merged)?)
             }
             AnyRequest::GrpcRequest(_) => {
-                AnyRequest::GrpcRequest(self.upsert_grpc_request(
-                    &serde_json::from_value::<GrpcRequest>(restored)?,
-                    source,
-                )?)
+                AnyRequest::GrpcRequest(serde_json::from_value::<GrpcRequest>(merged)?)
             }
             AnyRequest::WebsocketRequest(_) => {
-                AnyRequest::WebsocketRequest(self.upsert_websocket_request(
-                    &serde_json::from_value::<WebsocketRequest>(restored)?,
-                    source,
-                )?)
+                AnyRequest::WebsocketRequest(serde_json::from_value::<WebsocketRequest>(merged)?)
             }
         })
     }
@@ -445,13 +486,71 @@ mod tests {
             )
             .unwrap();
 
-            db.restore_request_version(&original.id, &source()).expect("Failed to restore");
+            let (_restored, rescue) =
+                db.restore_request_version(&original.id, &source()).expect("Failed to restore");
 
             let versions = db.list_model_versions(&request.id).unwrap();
             assert_eq!(versions.len(), 2);
             let rescued = versions.iter().find(|v| v.id != original.id).unwrap();
             assert_eq!(rescued.reason, ModelVersionReason::Restore);
             assert_eq!(rescued.document.get("url").unwrap(), "https://example.com/unsaved");
+            // What restore hands back is that rescue, the point to return to
+            assert_eq!(rescue.id, rescued.id);
+
+            // Restoring the rescue puts the unsaved edit back
+            db.restore_request_version(&rescue.id, &source()).expect("Failed to restore back");
+            assert_eq!(
+                db.get_http_request(&request.id).unwrap().url,
+                "https://example.com/unsaved"
+            );
+        });
+    }
+
+    #[test]
+    fn duplicating_a_version_makes_a_new_request_beside_the_original() {
+        with_db(|db, _blobs| {
+            let (_workspace, request) = seed(db);
+            let folder = db
+                .upsert_folder(
+                    &crate::models::Folder {
+                        workspace_id: request.workspace_id.clone(),
+                        ..Default::default()
+                    },
+                    &source(),
+                )
+                .unwrap();
+            let request = db
+                .upsert_http_request(
+                    &HttpRequest { folder_id: Some(folder.id.clone()), ..request },
+                    &source(),
+                )
+                .unwrap();
+            let original = snapshot(db, &request.id, ModelVersionReason::Send);
+            let live = db
+                .upsert_http_request(
+                    &HttpRequest {
+                        url: "https://example.com/two".to_string(),
+                        name: "Edited".to_string(),
+                        ..request.clone()
+                    },
+                    &source(),
+                )
+                .unwrap();
+
+            let copy = match db.duplicate_request_version(&original.id, &source()).unwrap() {
+                AnyRequest::HttpRequest(r) => r,
+                _ => panic!("an HTTP request's version duplicates as one"),
+            };
+
+            assert_ne!(copy.id, request.id);
+            assert_eq!(copy.url, "https://example.com/one");
+            // Named and placed the way any duplicate is: beside the original, with
+            // the version's name, which no sibling (the original is now "Edited") holds
+            assert_eq!(copy.name, "Original");
+            assert_eq!(copy.folder_id, Some(folder.id));
+            assert_eq!(copy.sort_priority, live.sort_priority + 0.001);
+            // The original is untouched
+            assert_eq!(db.get_http_request(&request.id).unwrap().url, "https://example.com/two");
         });
     }
 

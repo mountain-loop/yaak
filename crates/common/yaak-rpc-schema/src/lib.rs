@@ -590,6 +590,23 @@ pub struct ModelsRestoreRequestVersionReq {
     pub version_id: String,
 }
 
+/// A restored request, and the version of what it held just before: the point
+/// a "back" goes to.
+#[derive(Debug, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gen_rpc.ts")]
+pub struct RestoredRequestVersion {
+    pub request: AnyModel,
+    pub rescue_version_id: String,
+}
+
+#[derive(Debug, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gen_rpc.ts")]
+pub struct ModelsDuplicateRequestVersionReq {
+    pub version_id: String,
+}
+
 #[derive(Debug, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "gen_rpc.ts")]
@@ -1043,7 +1060,8 @@ macro_rules! with_commands {
     models_duplicate(ModelsDuplicateReq) -> String,
     models_snapshot_request(ModelsSnapshotRequestReq) -> ModelVersion,
     models_request_version(ModelsRequestVersionReq) -> RequestVersionComparison,
-    models_restore_request_version(ModelsRestoreRequestVersionReq) -> AnyModel,
+    models_restore_request_version(ModelsRestoreRequestVersionReq) -> RestoredRequestVersion,
+    models_duplicate_request_version(ModelsDuplicateRequestVersionReq) -> String,
     models_websocket_events(ModelsWebsocketEventsReq) -> Vec<WebsocketEvent>,
     models_grpc_events(ModelsGrpcEventsReq) -> Vec<GrpcEvent>,
     models_get_settings(ModelsGetSettingsReq) -> Settings,
