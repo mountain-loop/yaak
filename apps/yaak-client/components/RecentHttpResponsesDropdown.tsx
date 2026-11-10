@@ -5,13 +5,9 @@ import { differenceInHours, differenceInMinutes, format, isToday, isYesterday } 
 import { useDeleteHttpResponses } from "../hooks/useDeleteHttpResponses";
 import { useKeyValue } from "../hooks/useKeyValue";
 import { useRequestVersion } from "../hooks/useRequestVersion";
-import { useReturnPoint } from "../lib/requestReturnPoints";
 import { historyButtonState, requestVersionMenuActions } from "../lib/responseHistoryState";
-import {
-  backToReturnPoint,
-  duplicateRequestVersion,
-  loadRequestVersion,
-} from "../lib/restoreRequestVersion";
+import { duplicateRequestVersion, loadRequestVersion } from "../lib/restoreRequestVersion";
+import { BackToCurrentRequestButton, useCanGoBack } from "./BackToCurrentRequestButton";
 import { Button } from "./core/Button";
 import { DismissibleBanner } from "./core/DismissibleBanner";
 import { Dropdown, type DropdownItem } from "./core/Dropdown";
@@ -43,13 +39,10 @@ export const RecentHttpResponsesDropdown = function ResponsePane({
   // The selected response's request against the live one, and the way back from
   // a loaded one. Reading these never writes to the request; only Load and Back do.
   const comparison = useRequestVersion(activeResponse.versionId, requestId);
-  const returnPoint = useReturnPoint(requestId);
-  const returnComparison = useRequestVersion(returnPoint, requestId);
   const buttonState = historyButtonState({
     isLatest: activeResponse.id === latestResponseId,
     comparison,
-    // No way back to content the request already has
-    canGoBack: returnComparison?.differs === true,
+    canGoBack: useCanGoBack(requestId),
   });
   const versionItems: DropdownItem[] = requestVersionMenuActions(comparison, {
     viewDiff: showRequestVersionDiff,
@@ -206,17 +199,7 @@ export const RecentHttpResponsesDropdown = function ResponsePane({
   // loading from another response is still a choice while it is open
   return (
     <HStack space={1}>
-      <Button
-        size="2xs"
-        variant="border"
-        color="notice"
-        className="font-sans"
-        title="Return to the request as it was before loading an older one"
-        leftSlot={<Icon icon="arrow_left" size="sm" />}
-        onClick={() => backToReturnPoint(requestId)}
-      >
-        Back to current request
-      </Button>
+      <BackToCurrentRequestButton requestId={requestId} />
       {historyDropdown}
     </HStack>
   );

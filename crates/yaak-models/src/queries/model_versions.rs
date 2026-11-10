@@ -18,6 +18,12 @@ const RETENTION_DAYS: i64 = 30;
 /// How many unreferenced versions a request keeps, newest first.
 const RETENTION_COUNT: i64 = 50;
 
+/// The key, in the `global` key-value namespace, under which the frontend keeps
+/// a request's return point (`apps/yaak-client/lib/requestReturnPoints.ts`),
+/// followed by the request id. Pruning reads it so it never deletes a version
+/// a "Back to current request" still needs.
+pub const RETURN_POINT_KEY_PREFIX: &str = "request_return_point::";
+
 impl<'a> ClientDb<'a> {
     pub fn get_model_version(&self, id: &str) -> Result<ModelVersion> {
         self.find_one(ModelVersionIden::Id, id)
@@ -251,10 +257,13 @@ impl<'a> WriteDb<'a> {
     ///
     /// A version referenced by a response outlives retention entirely — the
     /// point of the feature is that an old response can still show what sent
-    /// it. Everything else is history the user has not asked to keep, and
-    /// survives only while it is both recent and among the newest few.
+    /// it — and so does the request's return point, the content "Back to
+    /// current request" puts back. Everything else is history the user has not
+    /// asked to keep, and survives only while it is both recent and among the
+    /// newest few.
     pub fn prune_model_versions(&self, model_id: &str) -> Result<usize> {
         let cutoff = format!("-{RETENTION_DAYS} days");
+        let return_point_key = format!("{RETURN_POINT_KEY_PREFIX}{model_id}");
         let sql = r#"
             DELETE FROM model_versions
             WHERE model_id = ?1
@@ -264,6 +273,9 @@ impl<'a> WriteDb<'a> {
                   SELECT version_id FROM grpc_connections WHERE request_id = ?1 AND version_id IS NOT NULL
                   UNION
                   SELECT version_id FROM websocket_connections WHERE request_id = ?1 AND version_id IS NOT NULL
+                  UNION
+                  SELECT json_extract(value, '$') FROM key_values
+                  WHERE namespace = 'global' AND key = ?4 AND json_extract(value, '$') IS NOT NULL
               )
               AND (
                   created_at < datetime('now', ?2)
@@ -273,7 +285,9 @@ impl<'a> WriteDb<'a> {
                   )
               )
         "#;
-        Ok(self.conn().execute(sql, rusqlite::params![model_id, cutoff, RETENTION_COUNT])?)
+        Ok(self
+            .conn()
+            .execute(sql, rusqlite::params![model_id, cutoff, RETENTION_COUNT, return_point_key])?)
     }
 }
 
@@ -624,6 +638,48 @@ mod tests {
             assert!(
                 kept.iter().any(|v| v.id == pinned.id),
                 "a version a response points at must outlive retention",
+            );
+        });
+    }
+
+    /// A return point is the only copy of edits made before loading an older
+    /// request, and no response points at it, so pruning has to know about it.
+    #[test]
+    fn a_return_point_survives_retention_until_it_is_cleared() {
+        with_db(|db, _blobs| {
+            let (_workspace, request) = seed(db);
+            let return_point = snapshot(db, &request.id, ModelVersionReason::Restore);
+            let key = format!("{RETURN_POINT_KEY_PREFIX}{}", request.id);
+            db.set_key_value_str("global", &key, &return_point.id, &source());
+            db.conn()
+                .execute(
+                    "UPDATE model_versions SET created_at = datetime('now', '-31 days') WHERE id = ?1",
+                    rusqlite::params![return_point.id],
+                )
+                .unwrap();
+
+            // Past both the count and the age limit
+            make_versions(db, &request, RETENTION_COUNT as usize + 10);
+            assert!(
+                db.list_model_versions(&request.id)
+                    .unwrap()
+                    .iter()
+                    .any(|v| v.id == return_point.id),
+                "an active return point must outlive retention",
+            );
+
+            // Cleared, it is history like any other
+            db.set_key_value_raw("global", &key, "null", &source());
+            make_versions(db, &request, 1);
+            assert!(
+                !db.list_model_versions(&request.id)
+                    .unwrap()
+                    .iter()
+                    .any(|v| v.id == return_point.id)
+            );
+            assert_eq!(
+                db.list_model_versions(&request.id).unwrap().len(),
+                RETENTION_COUNT as usize
             );
         });
     }
