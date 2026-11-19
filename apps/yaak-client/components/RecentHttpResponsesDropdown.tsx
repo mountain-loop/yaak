@@ -3,13 +3,11 @@ import { deleteModel } from "@yaakapp-internal/models";
 import { HStack, Icon, formatMillis, HttpStatusTag, SizeTag } from "@yaakapp-internal/ui";
 import { differenceInHours, differenceInMinutes, format, isToday, isYesterday } from "date-fns";
 import { useDeleteHttpResponses } from "../hooks/useDeleteHttpResponses";
-import { useKeyValue } from "../hooks/useKeyValue";
 import { useRequestVersion } from "../hooks/useRequestVersion";
 import { historyButtonState, requestVersionMenuActions } from "../lib/responseHistoryState";
 import { duplicateRequestVersion, loadRequestVersion } from "../lib/restoreRequestVersion";
 import { BackToCurrentRequestButton, useCanGoBack } from "./BackToCurrentRequestButton";
 import { Button } from "./core/Button";
-import { DismissibleBanner } from "./core/DismissibleBanner";
 import { Dropdown, type DropdownItem } from "./core/Dropdown";
 import { IconButton } from "./core/IconButton";
 import { showRequestVersionDiff } from "./RequestVersionDiff";
@@ -27,12 +25,6 @@ export const RecentHttpResponsesDropdown = function ResponsePane({
   onPinnedResponseId,
 }: Props) {
   const deleteAllResponses = useDeleteHttpResponses(activeResponse?.requestId);
-  const movedActionsBannerId = "response-actions-moved-to-response-menu-2026-07-02-v2";
-  const { value: dismissedMovedActions } = useKeyValue<boolean>({
-    namespace: "global",
-    key: ["dismiss-banner", movedActionsBannerId],
-    fallback: false,
-  });
   const latestResponseId = responses[0]?.id ?? "n/a";
   const requestId = activeResponse.requestId;
 
@@ -147,20 +139,6 @@ export const RecentHttpResponsesDropdown = function ResponsePane({
         ...(versionItems.length > 0
           ? [{ type: "separator", label: "Request" } satisfies DropdownItem, ...versionItems]
           : []),
-        {
-          type: "content",
-          hidden: dismissedMovedActions === true,
-          label: (
-            <DismissibleBanner
-              id={movedActionsBannerId}
-              color="info"
-              size="xs"
-              className="max-w-72"
-            >
-              <p>Copy and save actions moved to the Response tab menu.</p>
-            </DismissibleBanner>
-          ),
-        },
         {
           type: "separator",
           label: "Recent",

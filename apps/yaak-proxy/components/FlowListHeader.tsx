@@ -46,6 +46,7 @@ import {
   resetWidth,
   resetWidths,
   resizeColumn,
+  resizeDistance,
   toggleColumn,
   unavailableColumns,
 } from "../lib/columns";
@@ -158,7 +159,7 @@ export const FlowListHeader = memo(function FlowListHeader({
           : {}),
       };
     }),
-    { label: "Add Column…", icon: "plus", onSelect: () => openAddColumn(true) },
+    { label: "Add Column", icon: "plus", onSelect: () => openAddColumn(true) },
     { type: "separator" },
     { label: "Reset Sort", disabled: sort.length === 0, onSelect: onResetSort },
     { label: "Reset Column Widths", onSelect: () => setPrefs((p) => resetWidths(p)) },
@@ -178,7 +179,7 @@ export const FlowListHeader = memo(function FlowListHeader({
       { label: "Sort Descending", onSelect: () => sortBy(true) },
       { label: "Add to Sort Ascending", onSelect: () => addTo(false) },
       { label: "Add to Sort Descending", onSelect: () => addTo(true) },
-      { label: "Clear Sorting", disabled: sort.length === 0, onSelect: onResetSort },
+      { label: "Reset Sort", disabled: sort.length === 0, onSelect: onResetSort },
       { type: "separator" },
       {
         label: "Move Left",
@@ -264,7 +265,10 @@ export const FlowListHeader = memo(function FlowListHeader({
               onResizeStart={() => {
                 startWidth.current = c.current;
               }}
-              onResizeMove={(dx) => setPrefs((p) => resizeColumn(p, c.id, startWidth.current + dx))}
+              onResizeMove={(dx) => {
+                const by = resizeDistance(c, dx, rootFontSize());
+                setPrefs((p) => resizeColumn(p, c.id, startWidth.current + by));
+              }}
               onResetWidth={() => setPrefs((p) => resetWidth(p, c.id))}
             />
           ))}
@@ -278,6 +282,11 @@ export const FlowListHeader = memo(function FlowListHeader({
     </div>
   );
 });
+
+/** The interface font size now, which numeric columns' widths grow with */
+function rootFontSize(): number {
+  return Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+}
 
 interface HeaderCellProps {
   column: Column;

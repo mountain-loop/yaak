@@ -53,6 +53,7 @@ use yaak_tauri_utils::window::WorkspaceWindowTrait;
 use yaak_templates::strip_json_comments::strip_json_comments;
 use yaak_templates::{RenderErrorBehavior, RenderOptions};
 use yaak_tls::find_client_certificate;
+use yaak_updater::restart;
 
 mod encoding;
 mod error;
@@ -68,7 +69,6 @@ mod notifications;
 mod plugin_events;
 mod plugins_ext;
 mod render;
-mod restart;
 mod rpc_ext;
 mod sync_ext;
 mod updates;
@@ -1351,6 +1351,8 @@ pub fn run() {
             // Add updater
             let yaak_updater = YaakUpdater::new();
             app.manage(Mutex::new(yaak_updater));
+            // The one update this process runs at a time, whichever window or trigger asks
+            app.manage(yaak_updater::UpdateGate::default());
 
             // Add notifier
             let yaak_notifier = YaakNotifier::new();

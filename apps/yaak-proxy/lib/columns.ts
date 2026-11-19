@@ -23,6 +23,11 @@ export interface ColumnDef {
   defaultVisible: boolean;
   /** The header or query parameter a custom column shows: `header.x-request-id` */
   path?: string;
+  /**
+   * A numeric column's: its width, resized or not, grows with the interface size, as its values
+   * do, so the least width always holds the widest value
+   */
+  scales?: boolean;
 }
 
 const builtin = (
@@ -32,7 +37,29 @@ const builtin = (
   minWidth: number,
   align: "left" | "right",
   defaultVisible: boolean,
-): ColumnDef => ({ id, label, width, minWidth, align, defaultVisible });
+  scales?: boolean,
+): ColumnDef => ({ id, label, width, minWidth, align, defaultVisible, scales });
+
+/**
+ * The widest size and duration a numeric cell shows, in characters: `999.9 KB` and `999m 59s`,
+ * from `formatSize` and `formatMillis`
+ */
+export const NUMERIC_FIT_CHARS = 8;
+
+/**
+ * Room for one character of a numeric cell, `font-mono text-xs`: 0.8rem, and a monospace advance
+ * of 0.6em, JetBrains Mono's and most others', with a little over for wider editor fonts
+ */
+export const CHAR_REM = 0.5;
+
+/** The default interface font size, `DEFAULT_SETTINGS_VALUES.interfaceFontSize`, widths are at */
+export const BASE_FONT_SIZE = 15;
+
+/**
+ * A numeric column's least width, in pixels at the default interface size, which grow with it:
+ * its widest value
+ */
+const NUMERIC_MIN = NUMERIC_FIT_CHARS * CHAR_REM * BASE_FONT_SIZE;
 
 export const COLUMNS: ColumnDef[] = [
   builtin("number", "#", 46, 30, "left", true),
@@ -43,10 +70,11 @@ export const COLUMNS: ColumnDef[] = [
   builtin("query", "Query", 120, 40, "left", true),
   builtin("status", "Status", 46, 34, "left", true),
   builtin("type", "Type", 50, 34, "left", true),
-  builtin("requestSize", "Request Size", 80, 44, "right", false),
-  builtin("size", "Size", 72, 44, "right", true),
-  builtin("time", "Time", 64, 44, "right", true),
-  builtin("latency", "Latency", 64, 44, "right", false),
+  // Each default fits its label sorted, with the sort's arrow and place, and its widest value
+  builtin("requestSize", "Request Size", 96, NUMERIC_MIN, "right", false, true),
+  builtin("size", "Size", 72, NUMERIC_MIN, "right", true, true),
+  builtin("time", "Time", 64, NUMERIC_MIN, "right", true, true),
+  builtin("latency", "Latency", 68, NUMERIC_MIN, "right", false, true),
   builtin("started", "Started", 92, 60, "left", false),
   builtin("remote", "Remote Address", 150, 60, "left", false),
   builtin("version", "HTTP Version", 70, 44, "left", false),
@@ -211,16 +239,30 @@ export function columnWidth(prefs: ColumnPrefs, id: ColumnId): number {
   return Math.max(def.minWidth, Math.round(prefs.widths[id] ?? def.width));
 }
 
+/** A column's content width, as CSS: a numeric column's grows with the interface size */
+function columnTrack(c: Column): string {
+  return c.scales ? `${c.current / BASE_FONT_SIZE}rem` : `${c.current}px`;
+}
+
+/**
+ * How far a resize moved, in the pixels a column's width is kept in: a numeric column's are at
+ * the default interface size, `rootFontSize` being the size now
+ */
+export function resizeDistance(c: ColumnDef, dx: number, rootFontSize: number): number {
+  return c.scales && rootFontSize > 0 ? (dx * BASE_FONT_SIZE) / rootFontSize : dx;
+}
+
 /** The grid template for the header and every row: the mark, then each column and its padding */
 export function gridTemplate(columns: Column[]): string {
-  const cells = columns.map((c) => `calc(${c.current}px + ${CELL_PADDING})`);
+  const cells = columns.map((c) => `calc(${columnTrack(c)} + ${CELL_PADDING})`);
   return [`${MARK_WIDTH}px`, ...cells].join(" ");
 }
 
 /** The width of a row's grid, as CSS: the list scrolls sideways when it is wider than the list */
 export function gridWidth(columns: Column[]): string {
-  const px = columns.reduce((sum, c) => sum + c.current, MARK_WIDTH);
-  return `calc(${px}px + ${columns.length} * ${CELL_PADDING})`;
+  const px = columns.filter((c) => !c.scales).reduce((sum, c) => sum + c.current, MARK_WIDTH);
+  const scaled = columns.filter((c) => c.scales).map((c) => ` + ${columnTrack(c)}`);
+  return `calc(${px}px${scaled.join("")} + ${columns.length} * ${CELL_PADDING})`;
 }
 
 /** Whether the picker may uncheck `id`: any column but the last one shown */
@@ -406,7 +448,10 @@ export function parseColumnPrefs(value: unknown): ColumnPrefs {
     const v = (visible as Record<string, unknown> | undefined)?.[def.id];
     if (typeof v === "boolean") prefs.visible[def.id] = v;
     const w = (widths as Record<string, unknown> | undefined)?.[def.id];
-    if (typeof w === "number" && Number.isFinite(w) && w > 0) prefs.widths[def.id] = w;
+    // Narrower than the column's least width, as a numeric column's was before it grew, rises to it
+    if (typeof w === "number" && Number.isFinite(w) && w > 0) {
+      prefs.widths[def.id] = Math.max(def.minWidth, w);
+    }
   }
   // Columns no longer there are dropped; those not listed follow the rest in their default order
   if (Array.isArray(order)) {
