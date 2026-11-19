@@ -75,12 +75,10 @@ mod uri_scheme;
 mod window_menu;
 mod ws_ext;
 
-#[cfg(not(any(feature = "cef", feature = "wry")))]
-compile_error!("Enable one Tauri runtime feature: `cef` or `wry`.");
+#[cfg(not(feature = "wry"))]
+compile_error!("Enable the Tauri runtime feature: `wry`.");
 
-#[cfg(feature = "cef")]
-type TauriRuntime = tauri::Cef;
-#[cfg(all(not(feature = "cef"), feature = "wry"))]
+#[cfg(feature = "wry")]
 type TauriRuntime = tauri::Wry;
 
 fn setup_window_menu<R: Runtime>(win: &WebviewWindow<R>) -> Result<()> {
@@ -1202,7 +1200,6 @@ async fn cmd_check_for_updates<R: Runtime>(
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
-#[cfg_attr(feature = "cef", tauri::cef_entry_point)]
 pub fn run() {
     // GUI apps launched via Finder/launchd inherit a 256 open-file soft limit on macOS
     // (1024 on most Linux desktops). SQLite WAL connections hold ~3 fds each, so raise
@@ -1440,7 +1437,13 @@ pub fn run() {
                         }
                     });
                 }
-                RunEvent::Exit => restart::relaunch_if_requested(),
+                RunEvent::Exit => {
+                    // The single-instance lock is otherwise released only after this handler
+                    // returns, so the relaunched app could find it, hand its launch to this
+                    // dying instance and quit. A no-op where the plugin isn't registered.
+                    tauri_plugin_single_instance::destroy(app_handle);
+                    restart::relaunch_if_requested();
+                }
                 _ => {}
             };
         });

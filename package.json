@@ -128,7 +128,7 @@
   "devDependencies": {
     "@rolldown/plugin-babel": "^0.3.1",
     "@tailwindcss/postcss": "^4.3.5",
-    "@tauri-apps/cli": "npm:@tauri-apps/cli-cef@3.0.0-alpha.6",
+    "@tauri-apps/cli": "^2.12.6",
     "@types/babel__core": "^7.20.5",
     "@vitejs/plugin-react": "^6.3.0",
     "@yaakapp/cli": "2026.9.1",

@@ -10,7 +10,7 @@ name = "tauri_app_proxy_lib"
 crate-type = ["staticlib", "cdylib", "lib"]
 
 [build-dependencies]
-tauri-build = { version = "2.6.1", features = [] }
+tauri-build = { version = "2.7.6", features = [] }
 
 [features]
 default = ["wry"]
@@ -23,9 +23,9 @@ log = { workspace = true }
 serde_json = { workspace = true }
 tauri = { workspace = true, features = ["devtools"] }
 tauri-plugin-dialog = { workspace = true }
-tauri-plugin-opener = "2.5.4"
-tauri-plugin-os = "2.3.2"
-tauri-plugin-updater = { version = "2.10.1", optional = true }
+tauri-plugin-opener = "2.7.3"
+tauri-plugin-os = "2.4.0"
+tauri-plugin-updater = { version = "2.14.1", optional = true }
 tokio = { workspace = true, features = ["sync"] }
 yaak-mac-window = { workspace = true }
 yaak-proxy-lib = { workspace = true }
