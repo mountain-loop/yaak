@@ -84,7 +84,7 @@ pub const CONTENT_HASH_VERSION: &str = "v1:";
 /// A stable hash of a document's content.
 pub fn content_hash(document: &Value) -> Result<String> {
     let canonical = serde_json::to_string(&sorted_keys(document.clone()))?;
-    Ok(format!("{CONTENT_HASH_VERSION}{:x}", Sha256::digest(canonical.as_bytes())))
+    Ok(format!("{CONTENT_HASH_VERSION}{}", hex::encode(Sha256::digest(canonical.as_bytes()))))
 }
 
 /// Whether a stored hash was written by an algorithm this build understands.
