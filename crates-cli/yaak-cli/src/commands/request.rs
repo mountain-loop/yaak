@@ -658,8 +658,7 @@ async fn send_http_request_by_id(
                 buffered.extend_from_slice(&chunk);
                 continue;
             }
-            stdout.write_all(&chunk)?;
-            stdout.flush()?;
+            write_response_body(&mut stdout, &chunk)?;
         }
         Ok(buffered)
     });
@@ -687,13 +686,17 @@ async fn send_http_request_by_id(
     let _ = event_handle.await;
     let written = body_handle.await.map_err(std::io::Error::other).flatten().and_then(|buffered| {
         let mut stdout = std::io::stdout();
-        stdout.write_all(&buffered)?;
-        stdout.flush()
+        write_response_body(&mut stdout, &buffered)
     });
 
     // A failed send is reported ahead of a failed write.
     result.map_err(|e| e.to_string())?;
     written.map_err(|e| format!("Failed to write response body: {e}"))
+}
+
+fn write_response_body(writer: &mut impl Write, body: &[u8]) -> std::io::Result<()> {
+    writer.write_all(body)?;
+    writer.flush()
 }
 
 pub(crate) fn resolve_cookie_jar_id(
@@ -713,4 +716,41 @@ pub(crate) fn resolve_cookie_jar_id(
         .min_by_key(|jar| jar.created_at)
         .map(|jar| jar.id);
     Ok(default_cookie_jar)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::write_response_body;
+    use std::io::{self, Write};
+
+    struct FailingWriter {
+        fail_on_write: bool,
+    }
+
+    impl Write for FailingWriter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if self.fail_on_write {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::ErrorKind::PermissionDenied.into())
+        }
+    }
+
+    #[test]
+    fn write_response_body_propagates_write_error() {
+        let mut writer = FailingWriter { fail_on_write: true };
+        let error = write_response_body(&mut writer, b"response").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+    }
+
+    #[test]
+    fn write_response_body_propagates_flush_error() {
+        let mut writer = FailingWriter { fail_on_write: false };
+        let error = write_response_body(&mut writer, b"response").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    }
 }
