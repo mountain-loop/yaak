@@ -4,6 +4,7 @@
 //! delegated to reqwest. It implements RFC 6265 cookie domain and path matching.
 
 use log::debug;
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use url::Url;
@@ -242,7 +243,10 @@ fn parse_set_cookie(header_value: &str, request_url: &Url) -> Option<Cookie> {
 
 /// Check if a request host is covered by a cookie Domain attribute (exact or subdomain match)
 fn host_domain_matches(host: &str, domain: &str) -> bool {
-    host == domain || host.strip_suffix(domain).is_some_and(|prefix| prefix.ends_with('.'))
+    // IP addresses have no parent domains, so they only match exactly (RFC 6265 Section 5.1.3)
+    host == domain
+        || (host.parse::<IpAddr>().is_err()
+            && host.strip_suffix(domain).is_some_and(|prefix| prefix.ends_with('.')))
 }
 
 /// Get the default cookie path from a request path (RFC 6265 Section 5.1.4)
@@ -591,6 +595,22 @@ mod tests {
         let sub = Url::parse("https://api.example.com/").unwrap();
         store.store_cookies_from_response(&sub, &["ok=1; Domain=example.com".to_string()]);
         assert_eq!(store.get_all_cookies().len(), 1);
+    }
+
+    #[test]
+    fn test_ip_host_requires_exact_cookie_domain() {
+        let store = CookieStore::new();
+        let url = Url::parse("http://127.0.0.1/").unwrap();
+
+        // A dotted tail of an IP address is not a parent domain
+        store.store_cookies_from_response(&url, &["bad=cookie; Domain=0.0.1".to_string()]);
+        assert_eq!(store.get_all_cookies().len(), 0);
+
+        // The exact IP address is still accepted, and is not sent to another one
+        store.store_cookies_from_response(&url, &["ok=1; Domain=127.0.0.1".to_string()]);
+        assert_eq!(store.get_cookie_header(&url), Some("ok=1".to_string()));
+        let other = Url::parse("http://10.0.0.1/").unwrap();
+        assert!(store.get_cookie_header(&other).is_none());
     }
 
     #[test]
