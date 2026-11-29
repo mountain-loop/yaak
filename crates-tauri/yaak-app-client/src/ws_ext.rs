@@ -469,7 +469,11 @@ pub async fn cmd_ws_connect<R: Runtime>(
 /// Add jar cookies to the upgrade request, keeping any `Cookie` header the user set
 /// (same merge as HTTP requests: RFC 6265 allows a single Cookie field).
 fn insert_cookie_header(headers: &mut HeaderMap, cookie_header_value: &str) {
-    let merged = match headers.get(http::header::COOKIE).and_then(|v| v.to_str().ok()) {
+    let merged = match headers
+        .get(http::header::COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .filter(|existing| !existing.trim().is_empty())
+    {
         Some(existing) => format!("{}; {}", existing, cookie_header_value),
         None => cookie_header_value.to_string(),
     };
@@ -507,6 +511,18 @@ mod tests {
         insert_cookie_header(&mut headers, "session=abc");
 
         assert_eq!(headers.get(http::header::COOKIE).unwrap(), "session=abc");
+    }
+
+    #[test]
+    fn insert_cookie_header_replaces_blank_request_cookie_header() {
+        for blank in ["", " \t "] {
+            let mut headers = HeaderMap::new();
+            headers.insert(http::header::COOKIE, HeaderValue::from_static(blank));
+
+            insert_cookie_header(&mut headers, "session=abc");
+
+            assert_eq!(headers.get(http::header::COOKIE).unwrap(), "session=abc");
+        }
     }
 
     #[test]
