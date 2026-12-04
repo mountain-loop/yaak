@@ -4,6 +4,7 @@
 //! delegated to reqwest. It implements RFC 6265 cookie domain and path matching.
 
 use log::debug;
+use std::cmp::Reverse;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use url::Url;
@@ -42,11 +43,11 @@ impl CookieStore {
         let cookies = self.cookies.lock().unwrap();
         let now = SystemTime::now();
 
-        let matching_cookies: Vec<_> = cookies
-            .iter()
-            .filter(|cookie| self.cookie_matches(cookie, url, &now))
-            .map(|cookie| (cookie.name.clone(), cookie.value.clone()))
-            .collect();
+        let mut matching_cookies: Vec<_> =
+            cookies.iter().filter(|cookie| self.cookie_matches(cookie, url, &now)).collect();
+
+        // RFC 6265 Section 5.4 recommends sending longer paths first.
+        matching_cookies.sort_by_key(|cookie| Reverse(cookie.path.len()));
 
         if matching_cookies.is_empty() {
             None
@@ -54,7 +55,7 @@ impl CookieStore {
             Some(
                 matching_cookies
                     .into_iter()
-                    .map(|(name, value)| format!("{}={}", name, value))
+                    .map(|cookie| format!("{}={}", cookie.name, cookie.value))
                     .collect::<Vec<_>>()
                     .join("; "),
             )
@@ -67,7 +68,7 @@ impl CookieStore {
 
         for header_value in set_cookie_headers {
             if let Some(cookie) = parse_set_cookie(header_value, url) {
-                // Remove any existing cookie with the same name and domain
+                // Remove any existing cookie with the same name, domain and path
                 cookies.retain(|existing| !cookies_match(existing, &cookie));
                 debug!("Storing cookie: {} for domain {:?}", cookie.name, cookie.domain);
                 cookies.push(cookie);
@@ -266,9 +267,9 @@ fn path_matches(request_path: &str, cookie_path: &str) -> bool {
     false
 }
 
-/// Check if two cookies match (same name and domain)
+/// Check if two cookies match (same name, domain and path, RFC 6265 Section 5.3)
 fn cookies_match(a: &Cookie, b: &Cookie) -> bool {
-    if a.name != b.name {
+    if a.name != b.name || a.path != b.path {
         return false;
     }
 
@@ -423,6 +424,46 @@ mod tests {
         // Should not match different domain
         let other_url = Url::parse("https://other.com/").unwrap();
         assert!(store.get_cookie_header(&other_url).is_none());
+    }
+
+    #[test]
+    fn test_cookies_with_different_paths_do_not_overwrite_each_other() {
+        let store = CookieStore::new();
+        let url = Url::parse("https://example.com/").unwrap();
+
+        store.store_cookies_from_response(
+            &url,
+            &[
+                "token=a; Path=/a".to_string(),
+                "token=b; Path=/b".to_string(),
+            ],
+        );
+
+        assert_eq!(store.get_all_cookies().len(), 2);
+        let a_url = Url::parse("https://example.com/a").unwrap();
+        let b_url = Url::parse("https://example.com/b").unwrap();
+        assert_eq!(store.get_cookie_header(&a_url), Some("token=a".to_string()));
+        assert_eq!(store.get_cookie_header(&b_url), Some("token=b".to_string()));
+
+        // Same name, domain and path still replaces the existing cookie
+        store.store_cookies_from_response(&url, &["token=c; Path=/a".to_string()]);
+        assert_eq!(store.get_all_cookies().len(), 2);
+        assert_eq!(store.get_cookie_header(&a_url), Some("token=c".to_string()));
+    }
+
+    #[test]
+    fn test_cookie_header_orders_longer_paths_first() {
+        let store = CookieStore::new();
+        let url = Url::parse("https://example.com/api/items").unwrap();
+        store.store_cookies_from_response(
+            &url,
+            &[
+                "token=root; Path=/".to_string(),
+                "token=api; Path=/api".to_string(),
+            ],
+        );
+
+        assert_eq!(store.get_cookie_header(&url).as_deref(), Some("token=api; token=root"));
     }
 
     #[test]
