@@ -78,16 +78,20 @@ export async function convertToCurl(request: Partial<HttpRequest>) {
     (type === "multipart/form-data" || type === "application/x-www-form-urlencoded") &&
     Array.isArray(request.body?.form)
   ) {
-    const flag = request.bodyType === "multipart/form-data" ? "--form" : "--data";
     for (const p of (request.body?.form ?? []).filter(onlyEnabled)) {
-      if (p.file) {
+      if (type === "application/x-www-form-urlencoded") {
+        xs.push(
+          "--data",
+          quote(`${encodeFormComponent(p.name)}=${encodeFormComponent(p.value ?? "")}`),
+        );
+      } else if (p.file) {
         let v = `${p.name}=@${p.file}`;
         v += p.contentType ? `;type=${p.contentType}` : "";
         // A bare `;` separates commands and a path can hold spaces, so this
         // argument needs quoting like every other one.
-        xs.push(flag, quote(v));
+        xs.push("--form", quote(v));
       } else {
-        xs.push(flag, quote(`${p.name}=${p.value}`));
+        xs.push("--form", quote(`${p.name}=${p.value}`));
       }
       xs.push(NEWLINE);
     }
@@ -156,6 +160,14 @@ export async function convertToCurl(request: Partial<HttpRequest>) {
   }
 
   return xs.join(" ");
+}
+
+function encodeFormComponent(value: string): string {
+  // Match the native HTTP sender, which only leaves RFC 3986 unreserved characters as-is.
+  return encodeURIComponent(value).replace(
+    /[!'()*]/g,
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
 }
 
 function quote(arg: string): string {
