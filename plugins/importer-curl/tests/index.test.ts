@@ -372,6 +372,40 @@ describe("importer-curl", () => {
     });
   });
 
+  test("Keeps the url-encoded Content-Type header the command already sets", () => {
+    // Chrome DevTools writes the header in lower case, and some clients add a charset
+    for (const header of [
+      "content-type: application/x-www-form-urlencoded",
+      "Content-Type: application/x-www-form-urlencoded; charset=UTF-8",
+    ]) {
+      expect(convertCurl(`curl -H '${header}' --data-raw 'a=1&b=2' https://yaak.app`)).toEqual({
+        resources: {
+          workspaces: [baseWorkspace()],
+          httpRequests: [
+            baseRequest({
+              method: "POST",
+              url: "https://yaak.app",
+              bodyType: "application/x-www-form-urlencoded",
+              headers: [
+                {
+                  name: header.split(": ")[0],
+                  value: header.split(": ")[1],
+                  enabled: true,
+                },
+              ],
+              body: {
+                form: [
+                  { name: "a", value: "1", enabled: true },
+                  { name: "b", value: "2", enabled: true },
+                ],
+              },
+            }),
+          ],
+        },
+      });
+    }
+  });
+
   test("Imports data params as text", () => {
     expect(
       convertCurl("curl -H Content-Type:text/plain -d a -d b -d c=ccc https://yaak.app"),
