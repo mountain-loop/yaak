@@ -1,6 +1,6 @@
 use reqwest::StatusCode;
 use std::sync::Arc;
-use yaak_mcp::{HostResult, McpHost, WorkspaceInfo};
+use yaak_mcp::{FolderRun, HostResult, McpHost, WorkspaceInfo};
 use yaak_models::models::{Folder, HttpRequest, HttpResponse};
 use yaak_plugins::events::ShowToastRequest;
 
@@ -40,6 +40,9 @@ impl McpHost for EmptyHost {
         _: HttpRequest,
         _: Option<String>,
     ) -> HostResult<HttpResponse> {
+        Err("missing".into())
+    }
+    async fn send_folder(&self, _: &str, _: &str, _: Option<String>) -> HostResult<FolderRun> {
         Err("missing".into())
     }
     fn show_toast(&self, _: ShowToastRequest) -> HostResult<()> {
