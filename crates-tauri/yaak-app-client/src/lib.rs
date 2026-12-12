@@ -250,9 +250,13 @@ async fn cmd_grpc_reflect<R: Runtime>(
 
     let plugin_manager = Arc::new(crate::plugins_ext::plugin_manager(&app_handle).await?);
     let encryption_manager = Arc::new((*app_handle.state::<EncryptionManager>()).clone());
+    let headers = window
+        .db()
+        .inherited_headers(&resolved_request.workspace_id, resolved_request.folder_id.as_deref())?;
     let req = render_grpc_request(
         &resolved_request,
         environment_chain,
+        headers,
         &PluginTemplateCallback::new(
             plugin_manager,
             encryption_manager,
@@ -310,9 +314,13 @@ async fn cmd_grpc_go<R: Runtime>(
 
     let plugin_manager = Arc::new(crate::plugins_ext::plugin_manager(&app_handle).await?);
     let encryption_manager = Arc::new((*app_handle.state::<EncryptionManager>()).clone());
+    let headers = window
+        .db()
+        .inherited_headers(&resolved_request.workspace_id, resolved_request.folder_id.as_deref())?;
     let request = render_grpc_request(
         &resolved_request,
         environment_chain.clone(),
+        headers,
         &PluginTemplateCallback::new(
             plugin_manager.clone(),
             encryption_manager.clone(),
@@ -503,7 +511,7 @@ async fn cmd_grpc_go<R: Runtime>(
                 &GrpcEvent {
                     content: format!("Connecting to {}", req.url),
                     event_type: GrpcEventType::ConnectionStart,
-                    metadata: metadata.clone(),
+                    metadata: metadata.iter().cloned().collect(),
                     ..base_event.clone()
                 },
                 &UpdateSource::from_window_label(window.label()),

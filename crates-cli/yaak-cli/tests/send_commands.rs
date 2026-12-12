@@ -8,6 +8,103 @@ use yaak_models::models::{GrpcRequest, HttpRequest, WebsocketRequest};
 use yaak_models::util::UpdateSource;
 
 #[test]
+fn rendered_header_inheritance_on_the_wire() {
+    use yaak_models::models::{
+        Environment, EnvironmentVariable, Folder, HttpRequestHeader, Workspace,
+    };
+
+    let temp = TempDir::new().unwrap();
+    let server = TestHttpServer::echo_headers();
+    let manager = query_manager(temp.path());
+    let source = &UpdateSource::Sync;
+    let header = |name: &str, value: &str| HttpRequestHeader {
+        name: name.into(),
+        value: value.into(),
+        ..Default::default()
+    };
+    let request = manager
+        .with_tx(|db| {
+            let workspace = db.upsert_workspace(
+                &Workspace {
+                    headers: vec![
+                        header("X-Region", "workspace"),
+                        header("X-Mode", "workspace"),
+                    ],
+                    ..Default::default()
+                },
+                source,
+            )?;
+            let base = db.ensure_base_environment(&workspace.id)?;
+            db.upsert_environment(
+                &Environment {
+                    variables: vec![EnvironmentVariable {
+                        enabled: true,
+                        name: "key".into(),
+                        value: "Region".into(),
+                        ..Default::default()
+                    }],
+                    ..base
+                },
+                source,
+            )?;
+            let parent = db.upsert_folder(
+                &Folder {
+                    workspace_id: workspace.id.clone(),
+                    headers: vec![header("x-region", "parent"), header("x-mode", "parent")],
+                    ..Default::default()
+                },
+                source,
+            )?;
+            let folder = db.upsert_folder(
+                &Folder {
+                    workspace_id: workspace.id.clone(),
+                    folder_id: Some(parent.id),
+                    headers: vec![
+                        header("X-${[ key ]}", "first"),
+                        header("X-REGION", "second"),
+                    ],
+                    ..Default::default()
+                },
+                source,
+            )?;
+            db.upsert_http_request(
+                &HttpRequest {
+                    workspace_id: workspace.id,
+                    folder_id: Some(folder.id),
+                    url: server.url.clone(),
+                    headers: vec![
+                        HttpRequestHeader {
+                            enabled: false,
+                            ..header("x-region", "${[ missing ]}")
+                        },
+                        header("X-MODE", "local"),
+                        header("x-mode", "again"),
+                    ],
+                    ..Default::default()
+                },
+                source,
+            )
+        })
+        .unwrap();
+    let send = || {
+        let result = cli_cmd(temp.path()).args(["send", &request.id]).assert().success();
+        String::from_utf8(result.get_output().stdout.clone()).unwrap().to_lowercase()
+    };
+    let first = send();
+    assert!(!first.contains("x-region:"), "{first}");
+    assert_eq!(first.matches("x-mode:").count(), 2);
+    assert!(first.contains("x-mode: local\r\nx-mode: again"), "{first}");
+    let mut stored = manager.connect().get_http_request(&request.id).unwrap();
+    assert_eq!(stored.headers, request.headers);
+    stored.headers.clear();
+    manager.with_tx(|db| db.upsert_http_request(&stored, source)).unwrap();
+    let second = send();
+    assert_eq!(second.matches("x-region:").count(), 2);
+    assert!(second.contains("x-region: first\r\nx-region: second"), "{second}");
+    assert!(second.contains("x-mode: parent"), "{second}");
+}
+
+#[test]
 fn query_inheritance_on_the_wire() {
     use yaak_models::models::{
         Environment, EnvironmentVariable, Folder, HttpUrlParameter, Workspace,

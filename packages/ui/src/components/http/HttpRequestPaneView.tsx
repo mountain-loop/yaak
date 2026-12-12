@@ -13,7 +13,7 @@ import type { TabItem, TabsRef } from "../tabs/Tabs";
 import { TabContent, Tabs } from "../tabs/Tabs";
 import { FormMultipartEditor } from "./FormMultipartEditor";
 import { FormUrlencodedEditor } from "./FormUrlencodedEditor";
-import { HeadersEditor } from "./HeadersEditor";
+import { HeadersEditor, type HeadersEditorInherited } from "./HeadersEditor";
 import type { ExtraPaneTab } from "./HttpResponsePaneView";
 import { JsonBodyEditor } from "./JsonBodyEditor";
 import { RequestBodyViewer } from "./RequestBodyViewer";
@@ -122,8 +122,6 @@ export interface HttpRequestPaneViewProps {
   /** A tab was chosen */
   onTabChange?: (tab: string) => void;
 }
-
-type HeadersEditorInherited = { name: string; value: string; enabled?: boolean; id?: string }[];
 
 /** Yaak's request pane: the URL bar over Body, Params, Headers and Auth tabs */
 export function HttpRequestPaneView({

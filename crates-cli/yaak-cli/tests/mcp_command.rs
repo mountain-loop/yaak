@@ -127,6 +127,10 @@ async fn mcp_send_settings_reach_template_functions() {
             let source = &UpdateSource::Sync;
             db.upsert_workspace(
                 &Workspace {
+                    headers: vec![
+                        header("X-${[ marker ]}", "parent"),
+                        header("X-Once-${[ uuid.v4() ]}", "dynamic"),
+                    ],
                     url_parameters: vec![
                         HttpUrlParameter {
                             name: "env".into(),
@@ -206,7 +210,10 @@ async fn mcp_send_settings_reach_template_functions() {
                             ..Default::default()
                         },
                     ],
-                    headers: vec![header("X-Environment", "${[ marker ]}")],
+                    headers: vec![
+                        header("X-Environment", "${[ marker ]}"),
+                        HttpRequestHeader { enabled: false, ..header("x-CHOSEN", "disabled") },
+                    ],
                     ..Default::default()
                 },
                 source,
@@ -222,6 +229,7 @@ async fn mcp_send_settings_reach_template_functions() {
                             "X-Nested",
                             "${[ response.body.raw(request='rq_inner', behavior='always') ]}",
                         ),
+                        header("x-chosen", "local"),
                         header("X-Cookie", "${[ cookie.value(name='session') ]}"),
                     ],
                     ..Default::default()
@@ -259,6 +267,10 @@ async fn mcp_send_settings_reach_template_functions() {
     assert!(inner.starts_with("get /inner/42?env=chosen http/"), "{inner}");
     let outer = received.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
     assert!(outer.starts_with("get /outer?env=chosen&%3aid=shared&scope=outer http/"), "{outer}");
+    assert_eq!(inner.matches("x-once-").count(), 1, "{inner}");
+    assert!(!inner.contains("x-chosen:"), "{inner}");
+    assert_eq!(outer.matches("x-chosen:").count(), 1);
+    assert!(outer.contains("x-chosen: local"), "{outer}");
     assert!(outer.contains("x-nested: chosen\r\n"), "{outer}");
     assert!(outer.contains("x-cookie: from-jar\r\n"), "{outer}");
 

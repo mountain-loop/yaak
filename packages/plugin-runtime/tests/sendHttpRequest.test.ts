@@ -63,3 +63,62 @@ test("the runtime forwards per-send environments without changing plugin context
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("sending an edited render keeps inheritance and marks new rows for rendering", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "yaak-send-headers-"));
+  await mkdir(path.join(dir, "build"));
+  await writeFile(
+    path.join(dir, "build/index.js"),
+    `exports.plugin = { async init(ctx) {
+      const httpRequest = await ctx.httpRequest.render({ httpRequest: { id: "rq_test" }, purpose: "send" });
+      httpRequest.headers.push({ name: "X-Added", value: "ok" });
+      await ctx.httpRequest.send({ httpRequest: { ...httpRequest } });
+    } };`,
+  );
+  const channel = new EventChannel();
+  const context = { workspaceId: "wk_test", label: "test-window" };
+  const bootRequest = { dir, watch: false };
+  const instance = new PluginInstance({ bootRequest, pluginRefId: "test", context }, channel);
+  try {
+    const sent = new Promise<unknown>((resolve, reject) => {
+      channel.listen((event) => {
+        if (event.payload.type === "render_http_request_request") {
+          instance.postMessage({
+            ...event,
+            id: "rendered",
+            replyId: event.id,
+            payload: {
+              type: "render_http_request_response",
+              httpRequest: {
+                id: "rq_test",
+                headers: [{ name: "X-Once-123", value: "inherited" }],
+              } as import("@yaakapp/api").HttpRequest,
+            },
+          });
+        } else if (event.payload.type === "send_http_request_request") {
+          resolve(JSON.parse(JSON.stringify(event.payload)));
+          instance.postMessage({
+            ...event,
+            id: "sent",
+            replyId: event.id,
+            payload: { type: "error_response", error: "test host received send" },
+          });
+        } else if (event.payload.type === "error_response") {
+          reject(new Error(event.payload.error));
+        }
+      });
+    });
+    instance.postMessage({
+      id: "boot",
+      replyId: null,
+      pluginRefId: "test",
+      pluginName: "test",
+      context,
+      payload: { type: "boot_request", ...bootRequest },
+    });
+    expect(await sent).toMatchObject({ headersRendered: [true, false] });
+  } finally {
+    await instance.terminate();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

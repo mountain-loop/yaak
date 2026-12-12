@@ -246,6 +246,7 @@ impl McpHost for CliMcpHost {
             blob_manager: &self.blob_manager,
             request,
             inherit_query_parameters: true,
+            headers_rendered: None,
             environment_id: environment_id.as_deref(),
             update_source: UpdateSource::Sync,
             cookie_jar_id,
