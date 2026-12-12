@@ -91,5 +91,11 @@ function nodeText(node: Node): string {
   if (xpath.isAttribute(node) || xpath.isTextNode(node) || xpath.isCDATASection(node)) {
     return node.nodeValue ?? "";
   }
-  return String(node.firstChild ?? "");
+  const child = node.firstChild;
+  // String(textNode) serializes the node, which re-escapes `&` and `<` and
+  // wraps CDATA in `<![CDATA[...]]>`; the text itself is on `nodeValue`
+  if (child != null && (xpath.isTextNode(child) || xpath.isCDATASection(child))) {
+    return child.nodeValue ?? "";
+  }
+  return String(child ?? "");
 }

@@ -33,4 +33,13 @@ describe("xml.xpath", () => {
   it("returns the value of a selected CDATA section", () => {
     expect(filterXPath("<a><![CDATA[x<y]]></a>", "/a/text()", "first", null)).toBe("x<y");
   });
+
+  it("returns unescaped text for an element with entities", () => {
+    expect(filterXPath("<a>x &amp; y &lt; z</a>", "/a", "first", null)).toBe("x & y < z");
+    expect(filterXPath("<r><a>1 &amp; 2</a><a>3</a></r>", "//a", "join", ", ")).toBe("1 & 2, 3");
+  });
+
+  it("returns the content of an element that holds a CDATA section", () => {
+    expect(filterXPath("<a><![CDATA[x<y]]></a>", "/a", "first", null)).toBe("x<y");
+  });
 });
