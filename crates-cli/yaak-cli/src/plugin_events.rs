@@ -254,6 +254,7 @@ async fn build_plugin_reply(
                 match send_http_request_with_plugins(SendHttpRequestWithPluginsParams {
                     query_manager: &host_context.query_manager,
                     blob_manager: &host_context.blob_manager,
+                    inherit_query_parameters: !http_request.id.is_empty(),
                     request: http_request,
                     environment_id: environment_id.as_deref(),
                     update_source: UpdateSource::Plugin,
@@ -390,9 +391,22 @@ async fn build_plugin_reply(
                 );
                 let render_options = RenderOptions::throw();
 
+                let inherited = match host_context
+                    .query_manager
+                    .connect()
+                    .inherited_http_query_parameters(&http_request)
+                {
+                    Ok(params) => params,
+                    Err(err) => {
+                        return Some(InternalEventPayload::ErrorResponse(ErrorResponse {
+                            error: format!("Failed to resolve query parameters: {err}"),
+                        }));
+                    }
+                };
                 match render_http_request(
                     &http_request,
                     environment_chain,
+                    inherited,
                     &template_callback,
                     &render_options,
                 )

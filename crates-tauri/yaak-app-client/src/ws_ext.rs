@@ -83,6 +83,7 @@ async fn send_websocket_message<R: Runtime>(
     let request = render_websocket_request(
         &resolved_request,
         environment_chain,
+        Default::default(), // Messages reuse the existing connection URL.
         &PluginTemplateCallback::new(
             plugin_manager,
             encryption_manager,
@@ -159,9 +160,14 @@ pub async fn cmd_ws_connect<R: Runtime>(
         resolve_websocket_request(&window.db(), &unrendered_request)?;
     let plugin_manager = Arc::new(crate::plugins_ext::plugin_manager(&app_handle).await?);
     let encryption_manager = Arc::new((*app_handle.state::<EncryptionManager>()).clone());
+    let inherited = window.db().inherited_query_parameters(
+        &resolved_request.workspace_id,
+        resolved_request.folder_id.as_deref(),
+    )?;
     let request = render_websocket_request(
         &resolved_request,
         environment_chain,
+        inherited,
         &PluginTemplateCallback::new(
             plugin_manager.clone(),
             encryption_manager.clone(),

@@ -78,6 +78,7 @@ vi.mock("./core/Tabs/Tabs", () => ({
 }));
 vi.mock("./DnsOverridesEditor", () => ({ DnsOverridesEditor: () => null }));
 vi.mock("./HeadersEditor", () => ({ HeadersEditor: () => null }));
+vi.mock("./UrlParameterEditor", () => ({ UrlParametersEditor: () => null }));
 vi.mock("./HttpAuthenticationEditor", () => ({ HttpAuthenticationEditor: () => null }));
 vi.mock("./MarkdownEditor", () => ({ MarkdownEditor: () => null }));
 vi.mock("./ModelSettingsEditor", () => ({ ModelSettingsEditor: () => null }));

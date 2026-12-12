@@ -8,6 +8,131 @@ use yaak_models::models::{GrpcRequest, HttpRequest, WebsocketRequest};
 use yaak_models::util::UpdateSource;
 
 #[test]
+fn query_inheritance_on_the_wire() {
+    use yaak_models::models::{
+        Environment, EnvironmentVariable, Folder, HttpUrlParameter, Workspace,
+    };
+
+    let temp = TempDir::new().unwrap();
+    let dir = temp.path();
+    let server = TestHttpServer::echo_request_line();
+    let manager = query_manager(dir);
+    let source = &UpdateSource::Sync;
+    let param = |name: &str, value: &str| HttpUrlParameter {
+        name: name.into(),
+        value: value.into(),
+        ..Default::default()
+    };
+    let (request, env) = manager
+        .with_tx(|db| {
+            let workspace = db.upsert_workspace(
+                &Workspace {
+                    id: "wk_test".into(),
+                    url_parameters: vec![
+                        param("client", "${[ client ]}"),
+                        param("tag", "base"),
+                        param("Tag", ""),
+                        param("app name", "ignored"),
+                        param("optional", "base"),
+                    ],
+                    ..Default::default()
+                },
+                source,
+            )?;
+            let base = db.ensure_base_environment(&workspace.id)?;
+            let mut chosen = String::new();
+            for value in ["a &+", "other"] {
+                let environment = if value == "other" {
+                    Environment {
+                        workspace_id: workspace.id.clone(),
+                        parent_model: "environment".into(),
+                        parent_id: Some(base.id.clone()),
+                        name: "other".into(),
+                        ..Default::default()
+                    }
+                } else {
+                    base.clone()
+                };
+                chosen = db
+                    .upsert_environment(
+                        &Environment {
+                            variables: vec![EnvironmentVariable {
+                                enabled: true,
+                                name: "client".into(),
+                                value: value.into(),
+                                ..Default::default()
+                            }],
+                            ..environment
+                        },
+                        source,
+                    )?
+                    .id;
+            }
+            let parent = db.upsert_folder(
+                &Folder {
+                    workspace_id: workspace.id.clone(),
+                    url_parameters: vec![param("tag", "parent"), param("x", "keep")],
+                    ..Default::default()
+                },
+                source,
+            )?;
+            let folder = db.upsert_folder(
+                &Folder {
+                    workspace_id: workspace.id.clone(),
+                    folder_id: Some(parent.id),
+                    url_parameters: vec![param("tag", "1"), param("tag", "2")],
+                    ..Default::default()
+                },
+                source,
+            )?;
+            let request = db.upsert_http_request(
+                &HttpRequest {
+                    workspace_id: workspace.id,
+                    folder_id: Some(folder.id),
+                    url: format!("{}/:id?app%20name=u%2Bv#frag", server.url),
+                    url_parameters: vec![
+                        param(":id", "a/b"),
+                        HttpUrlParameter { enabled: false, ..param("optional", "") },
+                        param("tag", "local"),
+                        param("tag", "again"),
+                    ],
+                    ..Default::default()
+                },
+                source,
+            )?;
+            Ok::<_, yaak_models::error::Error>((request, chosen))
+        })
+        .unwrap();
+
+    cli_cmd(dir).args(["send", request.folder_id.as_ref().unwrap()]).assert().success()
+        .stdout(contains("GET /test/a%2Fb?app%20name=u%2Bv&client=a%20%26%2B&Tag=&x=keep&tag=local&tag=again HTTP/"));
+    let mut stored = manager.connect().get_http_request(&request.id).unwrap();
+    assert_eq!(stored.url_parameters, request.url_parameters);
+    assert_eq!(stored.url, request.url);
+    stored.url_parameters.clear();
+    stored.url = server.url.clone();
+    manager.with_tx(|db| db.upsert_http_request(&stored, source)).unwrap();
+    cli_cmd(dir).args(["send", &request.id, "--environment", &env]).assert().success().stdout(
+        contains(
+            "GET /test?client=other&Tag=&app%20name=ignored&optional=base&x=keep&tag=1&tag=2 HTTP/",
+        ),
+    );
+    let exported = yaak_models::export::export_data(yaak_models::export::ExportDataParams {
+        query_manager: &manager,
+        yaak_version: "test",
+        workspace_ids: vec!["wk_test"],
+        include_private_environments: false,
+    })
+    .unwrap();
+    let export: yaak_models::util::WorkspaceExport = serde_json::from_str(&exported).unwrap();
+    assert_eq!(export.resources.workspaces[0].url_parameters[0].value, "${[ client ]}");
+    let child =
+        export.resources.folders.iter().find(|f| Some(&f.id) == stored.folder_id.as_ref()).unwrap();
+    assert_eq!(child.url_parameters, vec![param("tag", "1"), param("tag", "2")]);
+    assert!(export.resources.http_requests[0].url_parameters.is_empty());
+}
+
+#[test]
 fn top_level_send_folder_sends_http_requests_and_prints_summary() {
     let temp_dir = TempDir::new().expect("Failed to create temp dir");
     let data_dir = temp_dir.path();

@@ -6,6 +6,7 @@ import { useAuthTab } from "../hooks/useAuthTab";
 import { useEnvironmentsBreakdown } from "../hooks/useEnvironmentsBreakdown";
 import { useHeadersTab } from "../hooks/useHeadersTab";
 import { useInheritedHeaders } from "../hooks/useInheritedHeaders";
+import { useInheritedQueryParameters } from "../hooks/useInheritedQueryParameters";
 import { useModelAncestors } from "../hooks/useModelAncestors";
 import { deleteModelWithConfirm } from "../lib/deleteModelWithConfirm";
 import { hideDialog } from "../lib/dialog";
@@ -21,6 +22,7 @@ import { HeadersEditor } from "./HeadersEditor";
 import { HttpAuthenticationEditor } from "./HttpAuthenticationEditor";
 import { MarkdownEditor } from "./MarkdownEditor";
 import { countOverriddenSettings, ModelSettingsEditor } from "./ModelSettingsEditor";
+import { UrlParametersEditor } from "./UrlParameterEditor";
 
 interface Props {
   folderId: string | null;
@@ -29,6 +31,7 @@ interface Props {
 
 const TAB_AUTH = "auth";
 const TAB_HEADERS = "headers";
+const TAB_PARAMS = "params";
 const TAB_SETTINGS = "settings";
 const TAB_VARIABLES = "variables";
 const TAB_GENERAL = "general";
@@ -36,6 +39,7 @@ const TAB_GENERAL = "general";
 export type FolderSettingsTab =
   | typeof TAB_AUTH
   | typeof TAB_HEADERS
+  | typeof TAB_PARAMS
   | typeof TAB_GENERAL
   | typeof TAB_SETTINGS
   | typeof TAB_VARIABLES;
@@ -45,6 +49,7 @@ export function FolderSettingsDialog({ folderId, tab }: Props) {
   const folder = folders.find((f) => f.id === folderId) ?? null;
   const ancestors = useModelAncestors(folder);
   const breadcrumbs = useMemo(() => ancestors.toReversed(), [ancestors]);
+  const inherited = useInheritedQueryParameters(folder, ancestors);
   const authTab = useAuthTab(TAB_AUTH, folder);
   const headersTab = useHeadersTab(TAB_HEADERS, folder);
   const inheritedHeaders = useInheritedHeaders(folder);
@@ -68,6 +73,15 @@ export function FolderSettingsDialog({ folderId, tab }: Props) {
         label: "Settings",
         rightSlot: <CountBadge count={numSettingsOverrides} />,
       },
+      {
+        value: TAB_PARAMS,
+        label: "Params",
+        rightSlot: (
+          <CountBadge
+            count={(folder.urlParameters ?? []).filter((p) => p.name).length + inherited.length}
+          />
+        ),
+      },
       ...headersTab,
       ...authTab,
       {
@@ -76,7 +90,7 @@ export function FolderSettingsDialog({ folderId, tab }: Props) {
         rightSlot: numVars > 0 ? <CountBadge count={numVars} /> : null,
       },
     ];
-  }, [authTab, folder, headersTab, numSettingsOverrides, numVars]);
+  }, [authTab, folder, headersTab, inherited.length, numSettingsOverrides, numVars]);
 
   if (folder == null) return null;
 
@@ -87,9 +101,7 @@ export function FolderSettingsDialog({ folderId, tab }: Props) {
         <div className="flex items-center gap-1.5 font-semibold text-text min-w-0 overflow-hidden flex-1">
           {breadcrumbs.map((item, index) => (
             <Fragment key={item.id}>
-              {index > 0 && (
-                <Icon icon="chevron_right" size="lg" className="opacity-50 shrink-0" />
-              )}
+              {index > 0 && <Icon icon="chevron_right" size="lg" className="opacity-50 shrink-0" />}
               <span className="text-text-subtle truncate min-w-0" title={item.name}>
                 {item.name}
               </span>
@@ -157,6 +169,16 @@ export function FolderSettingsDialog({ folderId, tab }: Props) {
               </InlineCode>
             </HStack>
           </div>
+        </TabContent>
+        <TabContent value={TAB_PARAMS} className="overflow-y-auto h-full px-4">
+          <UrlParametersEditor
+            model={folder}
+            inherited={inherited}
+            pairs={folder.urlParameters ?? []}
+            forceUpdateKey={folder.id}
+            stateKey={`params.${folder.id}`}
+            onChange={(urlParameters) => patchModel(folder, { urlParameters })}
+          />
         </TabContent>
         <TabContent value={TAB_HEADERS} className="overflow-y-auto h-full px-4">
           <HeadersEditor

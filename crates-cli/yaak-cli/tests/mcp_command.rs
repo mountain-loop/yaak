@@ -109,7 +109,7 @@ fn marker_server() -> (String, std::sync::mpsc::Receiver<String>) {
 async fn mcp_send_settings_reach_template_functions() {
     use yaak_models::models::{
         Cookie, CookieDomain, CookieExpires, CookieJar, Environment, EnvironmentVariable,
-        HttpRequestHeader,
+        HttpRequestHeader, HttpUrlParameter, Workspace,
     };
 
     let temp_dir = TempDir::new().expect("Failed to create temp dir");
@@ -125,6 +125,29 @@ async fn mcp_send_settings_reach_template_functions() {
     let override_id = query_manager(data_dir)
         .with_tx(|db| {
             let source = &UpdateSource::Sync;
+            db.upsert_workspace(
+                &Workspace {
+                    url_parameters: vec![
+                        HttpUrlParameter {
+                            name: "env".into(),
+                            value: "${[ marker ]}".into(),
+                            ..Default::default()
+                        },
+                        HttpUrlParameter {
+                            name: ":id".into(),
+                            value: "shared".into(),
+                            ..Default::default()
+                        },
+                        HttpUrlParameter {
+                            name: "scope".into(),
+                            value: "outer".into(),
+                            ..Default::default()
+                        },
+                    ],
+                    ..db.get_workspace("wk_test")?
+                },
+                source,
+            )?;
             let vars = |value: &str| {
                 vec![EnvironmentVariable {
                     enabled: true,
@@ -170,7 +193,19 @@ async fn mcp_send_settings_reach_template_functions() {
                     id: "rq_inner".into(),
                     workspace_id: "wk_test".into(),
                     method: "GET".into(),
-                    url: format!("{url}/inner"),
+                    url: format!("{url}/inner/:id"),
+                    url_parameters: vec![
+                        HttpUrlParameter {
+                            name: ":id".into(),
+                            value: "42".into(),
+                            ..Default::default()
+                        },
+                        HttpUrlParameter {
+                            name: "scope".into(),
+                            enabled: false,
+                            ..Default::default()
+                        },
+                    ],
                     headers: vec![header("X-Environment", "${[ marker ]}")],
                     ..Default::default()
                 },
@@ -218,7 +253,12 @@ async fn mcp_send_settings_reach_template_functions() {
         .unwrap();
     assert_ne!(result.is_error, Some(true), "{result:?}");
 
-    let outer = received.iter().find(|r| r.starts_with("get /outer")).unwrap();
+    // The response template renders then sends the inner request. Its disabled
+    // row must keep blocking the workspace value on the second pass.
+    let inner = received.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    assert!(inner.starts_with("get /inner/42?env=chosen http/"), "{inner}");
+    let outer = received.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    assert!(outer.starts_with("get /outer?env=chosen&%3aid=shared&scope=outer http/"), "{outer}");
     assert!(outer.contains("x-nested: chosen\r\n"), "{outer}");
     assert!(outer.contains("x-cookie: from-jar\r\n"), "{outer}");
 

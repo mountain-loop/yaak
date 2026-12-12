@@ -5,9 +5,10 @@
 //! desktop renders.
 
 use crate::models::{
-    Environment, EnvironmentVariable, GrpcRequest, HttpRequest, HttpRequestHeader, HttpUrlParameter,
+    Environment, EnvironmentVariable, GrpcRequest, HttpRequest, HttpRequestHeader,
 };
 use crate::path_placeholders::apply_path_placeholders;
+use crate::query_parameters::InheritedQueryParameters;
 use log::info;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -17,24 +18,15 @@ use yaak_templates::{RenderOptions, TemplateCallback, parse_and_render, render_j
 pub async fn render_http_request<T: TemplateCallback>(
     request: &HttpRequest,
     environment_chain: Vec<Environment>,
+    inherited: InheritedQueryParameters,
     callback: &T,
     options: &RenderOptions,
 ) -> yaak_templates::error::Result<HttpRequest> {
     let vars = &make_vars_hashmap(environment_chain);
 
-    let mut url_parameters = Vec::new();
-    for parameter in request.url_parameters.clone() {
-        if !parameter.enabled {
-            continue;
-        }
-
-        url_parameters.push(HttpUrlParameter {
-            enabled: parameter.enabled,
-            name: parse_and_render(parameter.name.as_str(), vars, callback, options).await?,
-            value: parse_and_render(parameter.value.as_str(), vars, callback, options).await?,
-            id: parameter.id,
-        })
-    }
+    let url = parse_and_render(request.url.clone().as_str(), vars, callback, options).await?;
+    let url_parameters =
+        inherited.render(&url, &request.url_parameters, vars, callback, options).await?;
 
     let mut headers = Vec::new();
     for header in request.headers.clone() {
@@ -91,10 +83,19 @@ pub async fn render_http_request<T: TemplateCallback>(
         auth
     };
 
-    let url = parse_and_render(request.url.clone().as_str(), vars, callback, options).await?;
-    let (url, url_parameters) = apply_path_placeholders(&url, &url_parameters);
+    let (url, mut query) = apply_path_placeholders(&url, &url_parameters);
+    // Path substitution drops disabled rows. Keep their names in the rendered
+    // model for plugins that pass it back through request preparation.
+    query.extend(url_parameters.into_iter().filter(|p| !p.enabled));
 
-    Ok(HttpRequest { url, url_parameters, headers, body, authentication, ..request.to_owned() })
+    Ok(HttpRequest {
+        url,
+        url_parameters: query,
+        headers,
+        body,
+        authentication,
+        ..request.to_owned()
+    })
 }
 
 pub async fn render_grpc_request<T: TemplateCallback>(

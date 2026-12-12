@@ -541,7 +541,7 @@ pub async fn prepare_http_send(payload: JsValue) -> Result<JsValue> {
     let req: PrepareHttpSendReq = from_js(payload)?;
 
     // Everything from the database first, then release the host borrow before rendering.
-    let (request, environment_chain, settings, cookie_jar) = with_host(|host| {
+    let (request, environment_chain, inherited, settings, cookie_jar) = with_host(|host| {
         let db = host.queries.connect();
         let request = db.get_http_request(&req.request_id).map_err(js_error)?;
         let environment_chain = db
@@ -560,12 +560,14 @@ pub async fn prepare_http_send(payload: JsValue) -> Result<JsValue> {
             None => None,
         };
         let request = HttpRequest { authentication_type, authentication, headers, ..request };
-        Ok((request, environment_chain, settings, cookie_jar))
+        let inherited = db.inherited_http_query_parameters(&request).map_err(js_error)?;
+        Ok((request, environment_chain, inherited, settings, cookie_jar))
     })?;
 
     let rendered = render_http_request(
         &request,
         environment_chain,
+        inherited,
         &NoPluginsCallback,
         &RenderOptions::throw(),
     )
