@@ -10,7 +10,7 @@ use std::sync::Arc;
 use yaak::send::{SendHttpRequestWithPluginsParams, send_http_request_with_plugins};
 use yaak_crypto::manager::EncryptionManager;
 use yaak_http::manager::HttpConnectionManager;
-use yaak_mcp::{FolderRun, HostResult, McpHost, WorkspaceInfo};
+use yaak_mcp::{EnvironmentInfo, FolderRun, HostResult, McpHost, WorkspaceInfo};
 use yaak_models::blob_manager::BlobManager;
 use yaak_models::models::{Folder, HttpRequest, HttpResponse};
 use yaak_models::query_manager::QueryManager;
@@ -119,6 +119,34 @@ impl McpHost for CliMcpHost {
         let workspaces =
             self.query_manager.connect().list_workspaces().map_err(|e| e.to_string())?;
         Ok(workspaces.into_iter().map(|w| WorkspaceInfo { id: w.id, name: w.name }).collect())
+    }
+
+    fn list_environments(&self, workspace_id: &str) -> HostResult<Vec<EnvironmentInfo>> {
+        let mut environments = self
+            .query_manager
+            .connect()
+            .list_environments(workspace_id)
+            .map_err(|_| "Failed to list environments")?;
+        // Match the environment types accepted by get_environment_for_workspace.
+        environments.retain(|e| matches!(e.parent_model.as_str(), "workspace" | "environment"));
+        environments.sort_by(|a, b| {
+            (a.parent_model != "workspace")
+                .cmp(&(b.parent_model != "workspace"))
+                .then_with(|| a.sort_priority.total_cmp(&b.sort_priority))
+                .then_with(|| a.name.cmp(&b.name))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        Ok(environments
+            .into_iter()
+            .map(|e| EnvironmentInfo {
+                id: e.id,
+                name: e.name,
+                is_base: e.parent_model == "workspace",
+                parent_id: e.parent_id,
+                color: e.color,
+                variable_names: e.variables.into_iter().map(|v| v.name).collect(),
+            })
+            .collect())
     }
 
     fn active_environment_id(&self, workspace_id: &str) -> HostResult<Option<String>> {
@@ -535,6 +563,7 @@ mod tests {
                 "get_folder",
                 "get_http_request",
                 "get_workspace_id",
+                "list_environments",
                 "list_folders",
                 "list_http_requests",
                 "list_workspaces",
@@ -545,6 +574,12 @@ mod tests {
                 "update_http_request",
             ]
         );
+        let list = tools.iter().find(|t| t.name == "list_environments").unwrap();
+        assert_eq!(list.annotations.as_ref().unwrap().read_only_hint, Some(true));
+        let properties = list.input_schema["properties"].as_object().unwrap();
+        assert_eq!(properties.len(), 1);
+        assert!(properties.contains_key("workspaceId"));
+        assert!(!list.input_schema.contains_key("required"));
         let send = tools.iter().find(|t| t.name == "send_http_request").unwrap();
         let properties = send.input_schema["properties"].as_object().unwrap();
         assert!(properties.contains_key("environmentId"), "{properties:?}");
@@ -601,10 +636,11 @@ mod tests {
             })
             .unwrap();
 
+        let environments = fx.json("list_environments", json!({})).await;
         let result = fx
             .call(
                 "send_folder",
-                json!({"folderId": root["id"], "environmentId": fx.environments[2]}),
+                json!({"folderId": root["id"], "environmentId": environments[2]["id"]}),
             )
             .await;
         let expected = json!({
@@ -622,6 +658,12 @@ mod tests {
             assert!(request.starts_with(&format!("get {path} ")), "{request}");
             assert!(request.contains("x-environment: b"), "{request}");
         }
+        fx.ok(
+            "send_folder",
+            json!({"folderId": leaf["id"], "environmentId": environments[0]["id"]}),
+        )
+        .await;
+        assert_eq!(fx.next_marker().await, "global");
         fx.ok("send_folder", json!({"folderId": leaf["id"]})).await;
         assert_eq!(fx.next_marker().await, "a");
         fx.finish().await;
@@ -686,15 +728,23 @@ mod tests {
     #[tokio::test]
     async fn send_uses_the_given_environment() {
         let mut fx = Fixture::new(Some("a")).await;
+        let environments =
+            fx.json("list_environments", json!({ "workspaceId": fx.workspace_id })).await;
         let response = fx
             .json(
                 "send_http_request",
-                json!({ "id": fx.request_id, "workspaceId": fx.workspace_id, "environmentId": fx.environments[2] }),
+                json!({ "id": fx.request_id, "workspaceId": fx.workspace_id, "environmentId": environments[2]["id"] }),
             )
             .await;
         assert_eq!(response["status"], 200);
         assert!(response.get("bodyPath").is_none(), "{response}");
         assert_eq!(fx.next_marker().await, "b");
+        fx.ok(
+            "send_http_request",
+            json!({ "id": fx.request_id, "environmentId": environments[0]["id"] }),
+        )
+        .await;
+        assert_eq!(fx.next_marker().await, "global");
         fx.finish().await;
     }
 
@@ -749,6 +799,99 @@ mod tests {
         let responses =
             fx.query_manager.connect().list_http_responses_for_request(&fx.request_id, None);
         assert_eq!(responses.unwrap().len(), 2);
+        fx.finish().await;
+    }
+
+    #[tokio::test]
+    async fn lists_only_selectable_environment_metadata() {
+        let fx = Fixture::new(Some("a")).await;
+        let [base, a, b] = &fx.environments;
+        let folder = fx.json("create_folder", json!({"name": "Folder"})).await;
+        fx.query_manager
+            .with_tx(|db| {
+                let source = &UpdateSource::Background;
+                let variable = |name: &str, value: &str| EnvironmentVariable {
+                    name: name.into(),
+                    value: value.into(),
+                    ..Default::default()
+                };
+                db.upsert_environment(
+                    &Environment {
+                        variables: vec![
+                            variable("plain", "sentinel-plain"),
+                            variable("encrypted", "${[ secure(value='sentinel-encrypted') ]}"),
+                            variable("template", "${[ 'sentinel-template' ]}"),
+                        ],
+                        ..db.get_environment(base)?
+                    },
+                    source,
+                )?;
+                db.upsert_environment(
+                    &Environment {
+                        color: Some("#123456".into()),
+                        sort_priority: -1.0,
+                        variables: vec![],
+                        ..db.get_environment(b)?
+                    },
+                    source,
+                )?;
+                db.upsert_environment(
+                    &Environment {
+                        workspace_id: fx.workspace_id.clone(),
+                        parent_model: "folder".into(),
+                        parent_id: Some(folder["id"].as_str().unwrap().into()),
+                        variables: vec![variable("folderOnly", "sentinel-folder")],
+                        ..Default::default()
+                    },
+                    source,
+                )
+            })
+            .unwrap();
+
+        let result = fx.call("list_environments", json!({})).await;
+        assert!(!serde_json::to_string(&result).unwrap().contains("sentinel-"));
+        assert_eq!(
+            serde_json::from_str::<Value>(&text(&result)).unwrap(),
+            json!([
+                {"id": base, "name": "Global Variables", "isBase": true, "parentId": null,
+                 "color": null, "variableNames": ["plain", "encrypted", "template"]},
+                {"id": b, "name": "b", "isBase": false, "parentId": base,
+                 "color": "#123456", "variableNames": []},
+                {"id": a, "name": "a", "isBase": false, "parentId": base,
+                 "color": null, "variableNames": ["marker"]}
+            ])
+        );
+        assert_eq!(fx.ok("get_environment_id", json!({})).await, *a);
+        fx.finish().await;
+    }
+
+    #[tokio::test]
+    async fn lists_environments_only_in_the_resolved_workspace() {
+        let fx = Fixture::new(None).await;
+        let listed = fx.json("list_environments", json!({})).await;
+        let other = fx
+            .query_manager
+            .with_tx(|db| {
+                db.upsert_workspace(
+                    &Workspace { name: "Other".into(), ..Default::default() },
+                    &UpdateSource::Background,
+                )
+            })
+            .unwrap();
+        let error = fx.err("list_environments", json!({})).await;
+        assert!(error.starts_with("Multiple workspaces are open."));
+        // A valid workspace in a different database is outside this host's scope.
+        let (outside, _blobs, _rx) = yaak_models::init_in_memory().unwrap();
+        let (outside_id, _, _) = seed(&outside, "http://127.0.0.1/");
+        for id in ["", "wk_missing", &outside_id, &fx.environments[0]] {
+            let error = fx.err("list_environments", json!({"workspaceId": id})).await;
+            assert!(error.starts_with("Workspace with ID"));
+        }
+        assert_eq!(fx.json("list_environments", json!({"workspaceId": other.id})).await, json!([]));
+        assert_eq!(
+            fx.json("list_environments", json!({"workspaceId": fx.workspace_id})).await,
+            listed
+        );
         fx.finish().await;
     }
 

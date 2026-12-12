@@ -22,6 +22,18 @@ pub struct WorkspaceInfo {
     pub name: String,
 }
 
+/// Only this metadata crosses the host boundary, never variable values.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnvironmentInfo {
+    pub id: String,
+    pub name: String,
+    pub is_base: bool,
+    pub parent_id: Option<String>,
+    pub color: Option<String>,
+    pub variable_names: Vec<String>,
+}
+
 #[derive(Serialize, JsonSchema)]
 pub struct FolderRun {
     results: Vec<RequestResult>,
@@ -75,6 +87,8 @@ pub trait McpHost: Send + Sync + 'static {
     /// The workspaces a tool may act on: open windows in the app, every
     /// workspace in the CLI.
     fn list_workspaces(&self) -> HostResult<Vec<WorkspaceInfo>>;
+
+    fn list_environments(&self, workspace_id: &str) -> HostResult<Vec<EnvironmentInfo>>;
 
     /// The environment a send uses when the caller names none.
     fn active_environment_id(&self, workspace_id: &str) -> HostResult<Option<String>>;

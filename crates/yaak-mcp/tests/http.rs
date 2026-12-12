@@ -1,6 +1,6 @@
 use reqwest::StatusCode;
 use std::sync::Arc;
-use yaak_mcp::{FolderRun, HostResult, McpHost, WorkspaceInfo};
+use yaak_mcp::{EnvironmentInfo, FolderRun, HostResult, McpHost, WorkspaceInfo};
 use yaak_models::models::{Folder, HttpRequest, HttpResponse};
 use yaak_plugins::events::ShowToastRequest;
 
@@ -8,6 +8,9 @@ struct EmptyHost;
 
 impl McpHost for EmptyHost {
     fn list_workspaces(&self) -> HostResult<Vec<WorkspaceInfo>> {
+        Ok(Vec::new())
+    }
+    fn list_environments(&self, _: &str) -> HostResult<Vec<EnvironmentInfo>> {
         Ok(Vec::new())
     }
     fn active_environment_id(&self, _: &str) -> HostResult<Option<String>> {
