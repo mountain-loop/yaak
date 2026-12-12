@@ -1,4 +1,5 @@
 mod error;
+mod system_proxy;
 
 pub use error::{Error, Result};
 
@@ -17,7 +18,7 @@ pub enum ApiClientKind {
 /// Build a reqwest Client configured for Yaak's own API calls.
 ///
 /// Includes a custom User-Agent, JSON accept header, 20s timeout, gzip,
-/// and automatic OS-level proxy detection via sysproxy.
+/// and automatic OS-level proxy detection.
 pub fn yaak_api_client(kind: ApiClientKind, version: &str) -> Result<Client> {
     let platform = get_ua_platform();
     let arch = get_ua_arch();
@@ -62,8 +63,8 @@ pub fn get_system_proxy_url() -> Option<String> {
     Some(format!("http://{}:{}", sys.host, sys.port))
 }
 
-fn get_enabled_system_proxy() -> Option<sysproxy::Sysproxy> {
-    match sysproxy::Sysproxy::get_system_proxy() {
+fn get_enabled_system_proxy() -> Option<system_proxy::SystemProxy> {
+    match system_proxy::get_system_proxy() {
         Ok(sys) if sys.enable => {
             debug!("Detected system proxy: http://{}:{}", sys.host, sys.port);
             Some(sys)

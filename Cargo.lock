@@ -43,15 +43,6 @@ dependencies = [
 
 [[package]]
 name = "aho-corasick"
-version = "0.6.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "81ce3d38065e618af2d7b77e10c5ad9a069859b4be3c2250f674af3840d9c8a5"
-dependencies = [
- "memchr",
-]
-
-[[package]]
-name = "aho-corasick"
 version = "1.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8e60d3430d3a69478ad0993f19238d2df97c507009a52b3c10addcd7f6bcb916"
@@ -94,7 +85,7 @@ checksum = "f6f39be698127218cca460cb624878c9aa4e2b47dba3b277963d2bf00bad263b"
 dependencies = [
  "android_log-sys",
  "env_filter 0.1.3",
- "log 0.4.35",
+ "log",
 ]
 
 [[package]]
@@ -187,7 +178,7 @@ checksum = "aeb9553e62312c8756a5979254fc6d7da8bbeb5986a1e17037fab932f7037917"
 dependencies = [
  "clipboard-win",
  "image",
- "log 0.4.35",
+ "log",
  "objc2 0.6.5",
  "objc2-app-kit",
  "objc2-core-foundation",
@@ -1083,7 +1074,7 @@ version = "2.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "117725a109d387c937a1533ce01b450cbde6b88abceea8473c4d7a85853cda3c"
 dependencies = [
- "lazy_static 1.5.0",
+ "lazy_static",
  "windows-sys 0.59.0",
 ]
 
@@ -1234,9 +1225,9 @@ dependencies = [
 
 [[package]]
 name = "cookie"
-version = "0.18.2"
+version = "0.18.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1a373e3602691c3cdea496d2f0ee5935151e6168fe87739483c463db1b2f2f87"
+checksum = "d55f2d6c30eeec7d5c6f98bd4395d4abb1895629eab97ee6522d340623615f8a"
 dependencies = [
  "time",
  "version_check",
@@ -2097,8 +2088,8 @@ version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "186e05a59d4c50738528153b83b0b0194d3a29507dfec16eccd4b342903397d0"
 dependencies = [
- "log 0.4.35",
- "regex 1.13.1",
+ "log",
+ "regex",
 ]
 
 [[package]]
@@ -2107,8 +2098,8 @@ version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "900d271a03799a1ee8d1ca9b19893b48ca674a9284fefcfb85f05e74ed314217"
 dependencies = [
- "log 0.4.35",
- "regex 1.13.1",
+ "log",
+ "regex",
 ]
 
 [[package]]
@@ -2121,7 +2112,7 @@ dependencies = [
  "anstyle",
  "env_filter 2.0.0",
  "jiff",
- "log 0.4.35",
+ "log",
 ]
 
 [[package]]
@@ -2182,7 +2173,7 @@ name = "eventsource-client"
 version = "0.14.0"
 source = "git+https://github.com/yaakapp/rust-eventsource-client#60e0e3ac5038149c4778dc4979b09b152214f9a8"
 dependencies = [
- "log 0.4.35",
+ "log",
  "pin-project",
 ]
 
@@ -2216,7 +2207,7 @@ checksum = "72cf461f865c862bb7dc573f643dd6a2b6842f7c30b07882b56bd148cc2761b8"
 dependencies = [
  "bit-set 0.8.0",
  "regex-automata",
- "regex-syntax 0.8.11",
+ "regex-syntax",
 ]
 
 [[package]]
@@ -2227,7 +2218,7 @@ checksum = "d301f5bf187b3c295fce6468d3875037a0bccc5f6b151c63cac2f85babf21912"
 dependencies = [
  "bit-set 0.8.0",
  "regex-automata",
- "regex-syntax 0.8.11",
+ "regex-syntax",
 ]
 
 [[package]]
@@ -2273,7 +2264,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4316185f709b23713e41e3195f90edef7fb00c3ed4adc79769cf09cc762a3b29"
 dependencies = [
  "colored",
- "log 0.4.35",
+ "log",
 ]
 
 [[package]]
@@ -2282,7 +2273,7 @@ version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "38e2275cc4e4fc009b0669731a1e5ab7ebf11f469eaede2bab9309a5b4d6057f"
 dependencies = [
- "memoffset 0.9.1",
+ "memoffset",
  "rustc_version",
 ]
 
@@ -2551,7 +2542,7 @@ version = "0.3.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "54614a3312934d066701a80f20f15fa3b56d67ac7722b39eea5b4c9dd1d66c94"
 dependencies = [
- "thread_local 1.1.9",
+ "thread_local",
 ]
 
 [[package]]
@@ -2763,7 +2754,7 @@ dependencies = [
  "bitflags 2.11.0",
  "libc",
  "libgit2-sys",
- "log 0.4.35",
+ "log",
  "openssl-sys",
 ]
 
@@ -2912,21 +2903,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "handlebars"
-version = "0.29.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fb04af2006ea09d985fef82b81e0eb25337e51b691c76403332378a53d521edc"
-dependencies = [
- "lazy_static 0.2.11",
- "log 0.3.9",
- "pest",
- "quick-error",
- "regex 0.2.11",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "hashbrown"
 version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3021,7 +2997,7 @@ version = "0.39.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "46a1761807faccc9a19e86944bbf40610014066306f96edcdedc2fb714bcb7b8"
 dependencies = [
- "log 0.4.35",
+ "log",
  "markup5ever 0.39.0",
 ]
 
@@ -3031,7 +3007,7 @@ version = "0.40.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "456a1a377e608e555d22ddab27ac0114bc7a7b4199078108e34c2aeae6c9b130"
 dependencies = [
- "log 0.4.35",
+ "log",
  "markup5ever 0.40.0",
  "memchr",
 ]
@@ -3204,7 +3180,7 @@ dependencies = [
  "core-foundation-sys",
  "iana-time-zone-haiku",
  "js-sys",
- "log 0.4.35",
+ "log",
  "wasm-bindgen",
  "windows-core 0.61.2",
 ]
@@ -3514,22 +3490,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "interfaces"
-version = "0.0.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ec8f50a973916cac3da5057c986db05cd3346f38c78e9bc24f64cc9f6a3978f"
-dependencies = [
- "bitflags 1.3.2",
- "cc",
- "handlebars",
- "lazy_static 1.5.0",
- "libc",
- "nix 0.23.2",
- "serde",
- "serde_derive",
-]
-
-[[package]]
 name = "ipnet"
 version = "2.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3607,7 +3567,7 @@ dependencies = [
  "defmt",
  "jiff-core",
  "jiff-static",
- "log 0.4.35",
+ "log",
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
@@ -3620,7 +3580,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5e52fe76043ccecc9005d2305ebaadf7d7fc0cc89ca6baa10a94d6bc68c7128c"
 dependencies = [
  "defmt",
- "log 0.4.35",
+ "log",
 ]
 
 [[package]]
@@ -3645,7 +3605,7 @@ dependencies = [
  "cfg-if",
  "combine",
  "jni-sys 0.3.0",
- "log 0.4.35",
+ "log",
  "thiserror 1.0.69",
  "walkdir",
  "windows-sys 0.45.0",
@@ -3661,7 +3621,7 @@ dependencies = [
  "combine",
  "jni-macros",
  "jni-sys 0.4.1",
- "log 0.4.35",
+ "log",
  "simd_cesu8",
  "thiserror 2.0.21",
  "walkdir",
@@ -3789,7 +3749,7 @@ checksum = "eebcc3aff044e5944a8fbaf69eb277d11986064cba30c468730e8b9909fb551c"
 dependencies = [
  "byteorder",
  "dbus-secret-service",
- "log 0.4.35",
+ "log",
  "security-framework 2.11.1",
  "security-framework 3.7.0",
  "windows-sys 0.60.2",
@@ -3818,12 +3778,6 @@ dependencies = [
 
 [[package]]
 name = "lazy_static"
-version = "0.2.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "76f033c7ad61445c5b347c7382dd1237847eb1bce590fe50365dcb33d546be73"
-
-[[package]]
-name = "lazy_static"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bbd2bcb4c963f2ddae06a2efc7e9f3591312473c50c6685e1f298068316e66fe"
@@ -3838,7 +3792,7 @@ dependencies = [
  "gtk",
  "gtk-sys",
  "libappindicator-sys",
- "log 0.4.35",
+ "log",
 ]
 
 [[package]]
@@ -3979,15 +3933,6 @@ dependencies = [
 
 [[package]]
 name = "log"
-version = "0.3.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e19e8d5c34a3e0e2223db8e060f9e8264aeeb5c5fc64a4ee9965c062211c024b"
-dependencies = [
- "log 0.4.35",
-]
-
-[[package]]
-name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
@@ -4112,7 +4057,7 @@ version = "0.39.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7122d987ec5f704ee56f6e5b41a7d93722e9aae27ae07cafa4036c4d3f9757de"
 dependencies = [
- "log 0.4.35",
+ "log",
  "tendril",
  "web_atoms 0.2.4",
 ]
@@ -4123,7 +4068,7 @@ version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0ab3dc68ac4a0f5719e560136778c1ee716e296030d75dbd4484e37e39e3a842"
 dependencies = [
- "log 0.4.35",
+ "log",
  "tendril",
  "web_atoms 0.3.0",
 ]
@@ -4145,15 +4090,6 @@ name = "memchr"
 version = "2.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8ca58f447f06ed17d5fc4043ce1b10dd205e060fb3ce5b979b8ed8e59ff3f79"
-
-[[package]]
-name = "memoffset"
-version = "0.6.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5aa361d4faea93603064a027415f07bd8e1d5c88c9fbf68bf56a285428fd79ce"
-dependencies = [
- "autocfg",
-]
 
 [[package]]
 name = "memoffset"
@@ -4219,7 +4155,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1788edb87fdc09c7e26304471e2f5be8cdefb1b6930d6e3985fc02ff53bf86ee"
 dependencies = [
  "libc",
- "log 0.4.35",
+ "log",
  "wasi",
  "windows-sys 0.61.2",
 ]
@@ -4267,7 +4203,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "465500e14ea162429d264d44189adc38b199b62b1c21eea9f69e4b73cb03bbf2"
 dependencies = [
  "libc",
- "log 0.4.35",
+ "log",
  "openssl",
  "openssl-probe",
  "openssl-sys",
@@ -4285,7 +4221,7 @@ checksum = "c3f42e7bbe13d351b6bead8286a43aac9534b82bd3cc43e47037f012ebfd62d4"
 dependencies = [
  "bitflags 2.11.0",
  "jni-sys 0.3.0",
- "log 0.4.35",
+ "log",
  "ndk-sys",
  "num_enum",
  "raw-window-handle",
@@ -4320,19 +4256,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77a5d83df9f36fe23f0c3648c6bbb8b0298bb5f1939c8f2704431371f4b84d43"
 dependencies = [
  "smallvec",
-]
-
-[[package]]
-name = "nix"
-version = "0.23.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f3790c00a0150112de0f4cd161e3d7fc4b2d8a5542ffc35f099a2562aecb35c"
-dependencies = [
- "bitflags 1.3.2",
- "cc",
- "cfg-if",
- "libc",
- "memoffset 0.6.5",
 ]
 
 [[package]]
@@ -4394,7 +4317,7 @@ dependencies = [
  "inotify",
  "kqueue",
  "libc",
- "log 0.4.35",
+ "log",
  "mio",
  "notify-types",
  "objc2-core-foundation",
@@ -4926,7 +4849,7 @@ version = "3.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "41fc863e2ca13dc2d5c34fb22ea4a588248ac14db929616ba65c45f21744b1e9"
 dependencies = [
- "log 0.4.35",
+ "log",
  "serde",
  "windows-sys 0.52.0",
 ]
@@ -5466,7 +5389,7 @@ dependencies = [
  "des",
  "getrandom 0.2.16",
  "hmac 0.12.1",
- "lazy_static 1.5.0",
+ "lazy_static",
  "rc2",
  "sha1 0.10.7",
  "yasna 0.5.2",
@@ -5585,12 +5508,6 @@ name = "peresil"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f658886ed52e196e850cfbbfddab9eaa7f6d90dd0929e264c31e5cec07e09e57"
-
-[[package]]
-name = "pest"
-version = "0.3.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0a6dda33d67c26f0aac90d324ab2eb7239c819fc7b2552fe9faa4fe88441edc8"
 
 [[package]]
 name = "petgraph"
@@ -5922,7 +5839,7 @@ dependencies = [
  "float-cmp",
  "normalize-line-endings",
  "predicates-core",
- "regex 1.13.1",
+ "regex",
 ]
 
 [[package]]
@@ -6186,7 +6103,7 @@ version = "0.8.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "51de85fb3fb6524929c8a2eb85e6b6d363de4e8c48f9e2c2eac4944abc181c93"
 dependencies = [
- "log 0.4.35",
+ "log",
  "parking_lot",
  "scheduled-thread-pool",
 ]
@@ -6348,27 +6265,14 @@ dependencies = [
 
 [[package]]
 name = "regex"
-version = "0.2.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9329abc99e39129fcceabd24cf5d85b4671ef7c29c50e972bc5afe32438ec384"
-dependencies = [
- "aho-corasick 0.6.10",
- "memchr",
- "regex-syntax 0.5.6",
- "thread_local 0.3.6",
- "utf8-ranges",
-]
-
-[[package]]
-name = "regex"
 version = "1.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f020237b6c8eed93db2e2cb53c00c60a8e1bc73da7d073199a1180401450218d"
 dependencies = [
- "aho-corasick 1.1.3",
+ "aho-corasick",
  "memchr",
  "regex-automata",
- "regex-syntax 0.8.11",
+ "regex-syntax",
 ]
 
 [[package]]
@@ -6377,18 +6281,9 @@ version = "0.4.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ad8553b9b26413251cbf30e620595c7a41b3887f03da04579c0e6b0d6a06b4b2"
 dependencies = [
- "aho-corasick 1.1.3",
+ "aho-corasick",
  "memchr",
- "regex-syntax 0.8.11",
-]
-
-[[package]]
-name = "regex-syntax"
-version = "0.5.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7d707a4fa2637f2dca2ef9fd02225ec7661fe01a53623c1e6515b6916511f7a7"
-dependencies = [
- "ucd-util",
+ "regex-syntax",
 ]
 
 [[package]]
@@ -6427,7 +6322,7 @@ dependencies = [
  "hyper-tls",
  "hyper-util",
  "js-sys",
- "log 0.4.35",
+ "log",
  "mime",
  "mime_guess",
  "native-tls",
@@ -6467,7 +6362,7 @@ dependencies = [
  "gtk-sys",
  "js-sys",
  "libc",
- "log 0.4.35",
+ "log",
  "objc2 0.6.5",
  "objc2-app-kit",
  "objc2-core-foundation",
@@ -6636,7 +6531,7 @@ dependencies = [
  "inotify",
  "kqueue",
  "libc",
- "log 0.4.35",
+ "log",
  "mio",
  "rolldown-notify-types",
  "walkdir",
@@ -6649,7 +6544,7 @@ version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "69128ae9ebf6d65638157e79dc9430e9341179aed9d85dde315ce6a702dba7e1"
 dependencies = [
- "log 0.4.35",
+ "log",
  "rolldown-file-id",
  "rolldown-notify",
  "rolldown-notify-types",
@@ -6894,7 +6789,7 @@ version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1bfe1535df7c67d246e3394196a6b89050ef63cb0a6c0d1c70bb32d747be94d6"
 dependencies = [
- "regex 1.13.1",
+ "regex",
 ]
 
 [[package]]
@@ -6934,7 +6829,7 @@ dependencies = [
  "oxc_index",
  "phf 0.13.1",
  "rayon",
- "regex 1.13.1",
+ "regex",
  "regress",
  "rolldown_std_utils",
  "rustc-hash 2.1.1",
@@ -7070,7 +6965,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
 dependencies = [
  "aws-lc-rs",
- "log 0.4.35",
+ "log",
  "once_cell",
  "ring",
  "rustls-pki-types",
@@ -7118,7 +7013,7 @@ dependencies = [
  "core-foundation 0.10.1",
  "core-foundation-sys",
  "jni 0.22.4",
- "log 0.4.35",
+ "log",
  "once_cell",
  "rustls",
  "rustls-native-certs",
@@ -7371,7 +7266,7 @@ dependencies = [
  "bitflags 2.11.0",
  "cssparser 0.37.0",
  "derive_more",
- "log 0.4.35",
+ "log",
  "new_debug_unreachable",
  "phf 0.13.1",
  "phf_codegen 0.13.1",
@@ -7390,7 +7285,7 @@ dependencies = [
  "bitflags 2.11.0",
  "cssparser 0.38.0",
  "derive_more",
- "log 0.4.35",
+ "log",
  "new_debug_unreachable",
  "precomputed-hash",
  "rustc-hash 2.1.1",
@@ -7716,7 +7611,7 @@ version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f40ca3c46823713e0d4209592e8d6e826aa57e928f09752619fc696c499637f6"
 dependencies = [
- "lazy_static 1.5.0",
+ "lazy_static",
 ]
 
 [[package]]
@@ -7847,7 +7742,7 @@ dependencies = [
  "core-graphics 0.24.0",
  "foreign-types 0.5.0",
  "js-sys",
- "log 0.4.35",
+ "log",
  "objc2 0.5.2",
  "objc2-foundation 0.2.2",
  "objc2-quartz-core 0.2.2",
@@ -8125,18 +8020,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "sysproxy"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9707a79d3b95683aa5a9521e698ffd878b8fb289727c25a69157fb85d529ffff"
-dependencies = [
- "interfaces",
- "thiserror 1.0.69",
- "winapi",
- "winreg 0.10.1",
-]
-
-[[package]]
 name = "system-configuration"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8190,7 +8073,7 @@ dependencies = [
  "gtk",
  "jni 0.21.1",
  "libc",
- "log 0.4.35",
+ "log",
  "ndk",
  "ndk-context",
  "ndk-sys",
@@ -8258,7 +8141,7 @@ dependencies = [
  "http-range",
  "jni 0.21.1",
  "libc",
- "log 0.4.35",
+ "log",
  "mime",
  "muda",
  "objc2 0.6.5",
@@ -8377,7 +8260,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9be5ed8d94c33afe8377e885119069f6508780659271d0a25cfc54d441f2bc81"
 dependencies = [
  "arboard",
- "log 0.4.35",
+ "log",
  "serde",
  "serde_json",
  "tauri",
@@ -8412,7 +8295,7 @@ version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ce0fb9c2b6d34a9720627ed930ebc8af26f61e648695aecaeb03d5c33c5896f5"
 dependencies = [
- "log 0.4.35",
+ "log",
  "raw-window-handle",
  "rfd",
  "serde",
@@ -8433,7 +8316,7 @@ dependencies = [
  "anyhow",
  "dunce",
  "glob",
- "log 0.4.35",
+ "log",
  "objc2-foundation 0.3.2",
  "percent-encoding",
  "schemars 0.8.22",
@@ -8456,7 +8339,7 @@ checksum = "a9d089b339ceba1861450f12c1e43bd270c2a3e6c35a6d700fe8e64f7793c1a6"
 dependencies = [
  "android_logger",
  "fern",
- "log 0.4.35",
+ "log",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
  "serde",
@@ -8498,7 +8381,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4bd69d272ab772b30462779de12a40f837616831c794c71531bea91474e1061f"
 dependencies = [
  "gethostname 1.0.2",
- "log 0.4.35",
+ "log",
  "os_info",
  "serde",
  "serde_json",
@@ -8517,10 +8400,10 @@ checksum = "7375b25f72f70f6168f27f1ba3a413e30eaa0a2098cff53a4046ebfe9e2f142d"
 dependencies = [
  "encoding_rs",
  "libc",
- "log 0.4.35",
+ "log",
  "open",
  "os_pipe",
- "regex 1.13.1",
+ "regex",
  "schemars 0.8.22",
  "serde",
  "serde_json",
@@ -8562,7 +8445,7 @@ dependencies = [
  "http",
  "infer 0.22.0",
  "libc",
- "log 0.4.35",
+ "log",
  "minisign-verify",
  "osakit",
  "percent-encoding",
@@ -8617,7 +8500,7 @@ dependencies = [
  "gtk",
  "http",
  "jni 0.21.1",
- "log 0.4.35",
+ "log",
  "objc2 0.6.5",
  "objc2-app-kit",
  "percent-encoding",
@@ -8649,13 +8532,13 @@ dependencies = [
  "http",
  "infer 0.22.0",
  "json-patch",
- "log 0.4.35",
+ "log",
  "memchr",
  "phf 0.13.1",
  "plist",
  "proc-macro2",
  "quote",
- "regex 1.13.1",
+ "regex",
  "schemars 0.8.22",
  "semver",
  "serde",
@@ -8775,15 +8658,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.3",
-]
-
-[[package]]
-name = "thread_local"
-version = "0.3.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c6b53e329000edc2b34dbe8545fd20e55a333362d0a321909685a19bd28c3f1b"
-dependencies = [
- "lazy_static 1.5.0",
 ]
 
 [[package]]
@@ -8944,7 +8818,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "17a073bfed563fa236697a068031408a93cd9522e08abf9933ead3e73411bd71"
 dependencies = [
  "futures-util",
- "log 0.4.35",
+ "log",
  "rustls",
  "rustls-native-certs",
  "rustls-pki-types",
@@ -9209,7 +9083,7 @@ version = "0.1.41"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "784e0ac535deb450455cbfa28a6f0df145ea1bb7ae51b821cf5e7927fdcfbdd0"
 dependencies = [
- "log 0.4.35",
+ "log",
  "pin-project-lite",
  "tracing-attributes",
  "tracing-core",
@@ -9253,7 +9127,7 @@ version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee855f1f400bd0e5c02d150ae5de3840039a3f54b025156404e34c23c03f47c3"
 dependencies = [
- "log 0.4.35",
+ "log",
  "once_cell",
  "tracing-core",
 ]
@@ -9279,7 +9153,7 @@ dependencies = [
  "serde_json",
  "sharded-slab",
  "smallvec",
- "thread_local 1.1.9",
+ "thread_local",
  "tracing-core",
  "tracing-log",
  "tracing-serde",
@@ -9366,7 +9240,7 @@ dependencies = [
  "data-encoding",
  "http",
  "httparse",
- "log 0.4.35",
+ "log",
  "rand 0.10.3",
  "rustls",
  "rustls-pki-types",
@@ -9408,18 +9282,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1dccffe3ce07af9386bfd29e80c0ab1a8205a2fc34e4bcd40364df902cfa8f3f"
 
 [[package]]
-name = "ucd-util"
-version = "0.1.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "abd2fc5d32b590614af8b0a20d837f32eca055edd0bbead59a9cfe80858be003"
-
-[[package]]
 name = "uds_windows"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "89daebc3e6fd160ac4aa9fc8b3bf71e1f74fbf92367ae71fb83a037e8bf164b9"
 dependencies = [
- "memoffset 0.9.1",
+ "memoffset",
  "tempfile",
  "winapi",
 ]
@@ -9523,7 +9391,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df16f50ef4cc145211879a3867ba757076b25dfee812040dcb0658bd9ae7904b"
 dependencies = [
  "icu_properties",
- "regex 1.13.1",
+ "regex",
  "serde",
  "url",
 ]
@@ -9533,12 +9401,6 @@ name = "utf-8"
 version = "0.7.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "09cc8ee72d2a9becf2f2febe0205bbed8fc6615b7cb429ad062dc7b7ddd036a9"
-
-[[package]]
-name = "utf8-ranges"
-version = "1.0.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7fcfc827f90e53a02eaef5e535ee14266c1d569214c6aa70133a624d8a3164ba"
 
 [[package]]
 name = "utf8_iter"
@@ -9870,7 +9732,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "73e91ccd4698f2647d6137e8eb17a3f1dcfd63810be9029fb2398f507279b95b"
 dependencies = [
  "jni 0.22.4",
- "log 0.4.35",
+ "log",
  "ndk-context",
  "objc2 0.6.5",
  "objc2-app-kit",
@@ -10514,15 +10376,6 @@ dependencies = [
 
 [[package]]
 name = "winreg"
-version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "80d0f4e272c85def139476380b12f9ac60926689dd2e01d4923222f40580869d"
-dependencies = [
- "winapi",
-]
-
-[[package]]
-name = "winreg"
 version = "0.55.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cb5a765337c50e9ec252c2069be9bf91c7df47afb103b642ba3a53bf8101be97"
@@ -10554,7 +10407,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "959c7ac3b8afde864f7a7448ac16f29b2b83350b7eccbf77fb781c3999aa6848"
 dependencies = [
  "libc",
- "log 0.4.35",
+ "log",
  "os_pipe",
  "rustix 1.1.5",
  "thiserror 2.0.21",
@@ -10676,7 +10529,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "hex",
- "log 0.4.35",
+ "log",
  "md5",
  "rusqlite",
  "serde_json",
@@ -10698,10 +10551,11 @@ dependencies = [
 name = "yaak-api"
 version = "0.1.0"
 dependencies = [
- "log 0.4.35",
+ "libc",
+ "log",
  "reqwest",
- "sysproxy",
  "thiserror 2.0.21",
+ "winreg 0.56.0",
  "yaak-common",
 ]
 
@@ -10715,7 +10569,7 @@ dependencies = [
  "cookie",
  "eventsource-client",
  "http",
- "log 0.4.35",
+ "log",
  "md5",
  "mime_guess",
  "notify",
@@ -10782,7 +10636,7 @@ dependencies = [
 name = "yaak-app-proxy"
 version = "0.0.0"
 dependencies = [
- "log 0.4.35",
+ "log",
  "serde_json",
  "tauri",
  "tauri-build",
@@ -10814,7 +10668,7 @@ dependencies = [
  "include_dir",
  "inquire",
  "keyring",
- "log 0.4.35",
+ "log",
  "oxc_resolver",
  "predicates",
  "rand 0.10.3",
@@ -10886,7 +10740,7 @@ dependencies = [
  "chacha20poly1305",
  "dbus-secret-service",
  "keyring",
- "log 0.4.35",
+ "log",
  "serde",
  "tempfile",
  "thiserror 2.0.21",
@@ -10900,7 +10754,7 @@ dependencies = [
  "chrono",
  "getrandom 0.3.4",
  "include_dir",
- "log 0.4.35",
+ "log",
  "nanoid",
  "openssl-sys",
  "r2d2",
@@ -10945,7 +10799,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "git2",
- "log 0.4.35",
+ "log",
  "serde",
  "serde_json",
  "serde_yaml",
@@ -10968,7 +10822,7 @@ dependencies = [
  "dunce",
  "hyper-rustls",
  "hyper-util",
- "log 0.4.35",
+ "log",
  "md5",
  "prost",
  "prost-reflect",
@@ -10999,7 +10853,7 @@ dependencies = [
  "futures-util",
  "http-body",
  "hyper-util",
- "log 0.4.35",
+ "log",
  "mime_guess",
  "native-tls",
  "reqwest",
@@ -11024,7 +10878,7 @@ name = "yaak-license"
 version = "0.1.0"
 dependencies = [
  "chrono",
- "log 0.4.35",
+ "log",
  "reqwest",
  "serde",
  "serde_json",
@@ -11041,7 +10895,7 @@ dependencies = [
 name = "yaak-lifecycle"
 version = "0.0.0"
 dependencies = [
- "log 0.4.35",
+ "log",
  "yaak-models",
 ]
 
@@ -11051,7 +10905,7 @@ version = "0.1.0"
 dependencies = [
  "cocoa",
  "csscolorparser",
- "log 0.4.35",
+ "log",
  "objc",
  "rand 0.10.3",
  "tauri",
@@ -11066,7 +10920,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
- "log 0.4.35",
+ "log",
  "reqwest",
  "rmcp",
  "serde",
@@ -11084,7 +10938,7 @@ dependencies = [
  "chrono",
  "hex",
  "include_dir",
- "log 0.4.35",
+ "log",
  "nanoid",
  "r2d2",
  "r2d2_sqlite",
@@ -11111,7 +10965,7 @@ dependencies = [
  "bytes",
  "clap",
  "env_logger",
- "log 0.4.35",
+ "log",
  "serde",
  "serde_json",
  "tokio",
@@ -11130,7 +10984,7 @@ dependencies = [
  "futures-util",
  "hex",
  "keyring",
- "log 0.4.35",
+ "log",
  "md5",
  "path-slash",
  "rand 0.10.3",
@@ -11164,7 +11018,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "libc",
- "log 0.4.35",
+ "log",
  "pem",
  "rcgen",
  "reqwest",
@@ -11207,7 +11061,7 @@ dependencies = [
  "hyper-util",
  "include_dir",
  "libc",
- "log 0.4.35",
+ "log",
  "objc2 0.6.5",
  "objc2-app-kit",
  "objc2-foundation 0.3.2",
@@ -11260,7 +11114,7 @@ dependencies = [
 name = "yaak-rpc"
 version = "0.0.0"
 dependencies = [
- "log 0.4.35",
+ "log",
  "serde",
  "serde_json",
  "ts-rs",
@@ -11296,7 +11150,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "hex",
- "log 0.4.35",
+ "log",
  "notify",
  "serde",
  "serde_json",
@@ -11316,7 +11170,7 @@ version = "0.1.0"
 dependencies = [
  "dark-light",
  "dispatch2",
- "log 0.4.35",
+ "log",
  "objc2-app-kit",
  "objc2-foundation 0.3.2",
  "tauri",
@@ -11326,7 +11180,7 @@ dependencies = [
 name = "yaak-tauri-utils"
 version = "0.1.0"
 dependencies = [
- "regex 1.13.1",
+ "regex",
  "tauri",
  "yaak-core",
 ]
@@ -11336,7 +11190,7 @@ name = "yaak-templates"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
- "log 0.4.35",
+ "log",
  "serde",
  "serde-wasm-bindgen",
  "serde_json",
@@ -11350,7 +11204,7 @@ dependencies = [
 name = "yaak-tls"
 version = "0.1.0"
 dependencies = [
- "log 0.4.35",
+ "log",
  "p12",
  "pem",
  "rustls",
@@ -11367,7 +11221,7 @@ dependencies = [
 name = "yaak-updater"
 version = "0.1.0"
 dependencies = [
- "log 0.4.35",
+ "log",
  "md5",
  "nanoid",
  "serde",
@@ -11386,7 +11240,7 @@ version = "0.1.0"
 dependencies = [
  "console_error_panic_hook",
  "js-sys",
- "log 0.4.35",
+ "log",
  "serde",
  "serde-wasm-bindgen",
  "serde_json",
@@ -11411,7 +11265,7 @@ dependencies = [
  "clap",
  "env_logger",
  "futures-util",
- "log 0.4.35",
+ "log",
  "serde",
  "serde_json",
  "tempfile",
@@ -11429,7 +11283,7 @@ dependencies = [
 name = "yaak-window"
 version = "0.1.0"
 dependencies = [
- "log 0.4.35",
+ "log",
  "md5",
  "rand 0.10.3",
  "serde",
@@ -11444,7 +11298,7 @@ version = "0.1.0"
 dependencies = [
  "futures-util",
  "http",
- "log 0.4.35",
+ "log",
  "md5",
  "serde",
  "serde_json",
@@ -11684,7 +11538,7 @@ dependencies = [
  "indexmap 2.14.2",
  "lzma-rust2",
  "memchr",
- "nix 0.31.3",
+ "nix",
  "pbkdf2",
  "ppmd-rust",
  "sha1 0.11.0",
@@ -11715,7 +11569,7 @@ checksum = "f05cd8797d63865425ff89b5c4a48804f35ba0ce8d125800027ad6017d2b5249"
 dependencies = [
  "bumpalo",
  "crc32fast",
- "log 0.4.35",
+ "log",
  "simd-adler32",
 ]
 

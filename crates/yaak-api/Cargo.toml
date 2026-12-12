@@ -7,6 +7,11 @@ publish = false
 [dependencies]
 log = { workspace = true }
 reqwest = { workspace = true, features = ["gzip"] }
-sysproxy = "0.3"
 thiserror = { workspace = true }
 yaak-common = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+winreg = "0.56"
