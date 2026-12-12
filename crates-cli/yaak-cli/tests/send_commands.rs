@@ -117,10 +117,19 @@ fn query_inheritance_on_the_wire() {
             "GET /test?client=other&Tag=&app%20name=ignored&optional=base&x=keep&tag=1&tag=2 HTTP/",
         ),
     );
-    assert_eq!(
-        manager.connect().get_workspace("wk_test").unwrap().url_parameters[0].value,
-        "${[ client ]}"
-    );
+    let exported = yaak_models::export::export_data(yaak_models::export::ExportDataParams {
+        query_manager: &manager,
+        yaak_version: "test",
+        workspace_ids: vec!["wk_test"],
+        include_private_environments: false,
+    })
+    .unwrap();
+    let export: yaak_models::util::WorkspaceExport = serde_json::from_str(&exported).unwrap();
+    assert_eq!(export.resources.workspaces[0].url_parameters[0].value, "${[ client ]}");
+    let child =
+        export.resources.folders.iter().find(|f| Some(&f.id) == stored.folder_id.as_ref()).unwrap();
+    assert_eq!(child.url_parameters, vec![param("tag", "1"), param("tag", "2")]);
+    assert!(export.resources.http_requests[0].url_parameters.is_empty());
 }
 
 #[test]

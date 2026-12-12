@@ -83,9 +83,19 @@ pub async fn render_http_request<T: TemplateCallback>(
         auth
     };
 
-    let (url, url_parameters) = apply_path_placeholders(&url, &url_parameters);
+    let (url, mut query) = apply_path_placeholders(&url, &url_parameters);
+    // Path substitution drops disabled rows. Keep their names in the rendered
+    // model for plugins that pass it back through request preparation.
+    query.extend(url_parameters.into_iter().filter(|p| !p.enabled));
 
-    Ok(HttpRequest { url, url_parameters, headers, body, authentication, ..request.to_owned() })
+    Ok(HttpRequest {
+        url,
+        url_parameters: query,
+        headers,
+        body,
+        authentication,
+        ..request.to_owned()
+    })
 }
 
 pub async fn render_grpc_request<T: TemplateCallback>(

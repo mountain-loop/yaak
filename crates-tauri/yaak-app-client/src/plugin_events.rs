@@ -493,6 +493,7 @@ pub(crate) async fn send_http_request_in_window<R: Runtime>(
         cookie_jar,
         &tokio::sync::watch::channel(false).1,
         plugin_context,
+        !http_request.id.is_empty(),
     )
     .await
 }

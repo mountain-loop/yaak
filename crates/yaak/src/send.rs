@@ -307,6 +307,8 @@ pub struct SendHttpRequestWithPluginsParams<'a> {
     pub query_manager: &'a QueryManager,
     pub blob_manager: &'a BlobManager,
     pub request: HttpRequest,
+    /// False for ad-hoc plugin traffic, such as OAuth token exchanges.
+    pub inherit_query_parameters: bool,
     pub environment_id: Option<&'a str>,
     pub update_source: UpdateSource,
     pub cookie_jar_id: Option<String>,
@@ -449,7 +451,7 @@ pub fn resolve_inherited_request(
 
     Ok(ResolvedHttpRequest {
         inherited: db
-            .inherited_http_query_parameters(request)
+            .inherited_query_parameters(&request.workspace_id, request.folder_id.as_deref())
             .map_err(SendHttpRequestError::ResolveRequestInheritance)?,
         request: HttpRequest { authentication_type, authentication, headers, ..request.clone() },
         auth_context_id,
@@ -469,6 +471,7 @@ pub async fn send_http_request_by_id_with_plugins(
         query_manager: params.query_manager,
         blob_manager: params.blob_manager,
         request,
+        inherit_query_parameters: true,
         environment_id: params.environment_id,
         update_source: params.update_source,
         cookie_jar_id: params.cookie_jar_id,
@@ -489,12 +492,16 @@ pub async fn send_http_request_with_plugins(
     params: SendHttpRequestWithPluginsParams<'_>,
 ) -> Result<SendHttpRequestResult> {
     let mut cookie_jar = load_cookie_jar(params.query_manager, params.cookie_jar_id.as_deref())?;
-    let inputs = resolve_send_inputs(
+    let mut inputs = resolve_send_inputs(
         params.query_manager,
         &params.request,
         params.environment_id,
         cookie_jar.as_ref().map(|jar| jar.cookies.clone()),
     )?;
+
+    if !params.inherit_query_parameters {
+        inputs.request.inherited = Default::default();
+    }
 
     let template_callback = PluginTemplateCallback::new(
         params.plugin_manager.clone(),

@@ -61,6 +61,10 @@ impl InheritedQueryParameters {
             if p.enabled {
                 let value = parse_and_render(&p.value, vars, callback, options).await?;
                 result.push(HttpUrlParameter { name, value, ..p.clone() });
+            } else {
+                // Preserve suppression when a plugin renders before sending. Never
+                // evaluate or expose the disabled value.
+                result.push(HttpUrlParameter { name, enabled: false, ..Default::default() });
             }
         }
         if self.0.is_empty() {
@@ -68,10 +72,11 @@ impl InheritedQueryParameters {
         }
 
         // A shared query row must not fill an unassigned path placeholder.
+        let mut placeholders = HashSet::new();
         for segment in url.split('/').skip(1) {
             if let Some(rest) = segment.strip_prefix(':') {
                 let end = rest.find([':', '?', '#']).unwrap_or(rest.len());
-                claimed.insert(segment[..=end].to_owned());
+                placeholders.insert(&segment[..=end]);
             }
         }
 
@@ -89,6 +94,19 @@ impl InheritedQueryParameters {
             let mut rows = Vec::new();
             for p in layer {
                 let name = parse_and_render(&p.name, vars, callback, options).await?;
+                if placeholders.remove(name.as_str()) {
+                    // Substitution consumes the local path row. Carry its claim
+                    // forward in case a plugin sends the rendered request.
+                    if !result.iter().any(|p| !p.enabled && p.name == name) {
+                        result.push(HttpUrlParameter {
+                            name: name.clone(),
+                            enabled: false,
+                            ..Default::default()
+                        });
+                    }
+                    claimed.insert(name);
+                    continue;
+                }
                 if name.is_empty() || claimed.contains(&name) {
                     continue;
                 }

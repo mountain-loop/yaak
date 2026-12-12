@@ -10,7 +10,7 @@ import {
   type PairEditorProps,
   UrlParametersEditor as BaseUrlParametersEditor,
 } from "@yaakapp-internal/ui";
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRequestEditor, useRequestEditorEvent } from "../hooks/useRequestEditor";
 import type { InheritedParameter } from "../lib/inheritedQueryParameters";
 
@@ -37,18 +37,30 @@ export function UrlParametersEditor({
     pairEditorRef.current = ref;
   }, []);
 
-  const [{ urlParametersKey }, { forceParamsRefresh }] = useRequestEditor();
+  const [{ urlParametersKey }] = useRequestEditor();
+  // The model update can arrive after the write completes. Reset the form or
+  // bulk editor only when its new local row is actually present.
+  const pendingOverride = useRef<string | null>(null);
+  const [overrideKey, setOverrideKey] = useState("");
+  useEffect(() => {
+    const id = pendingOverride.current;
+    if (id && pairs.some((p) => p.id === id)) {
+      pendingOverride.current = null;
+      setOverrideKey(id);
+    }
+  }, [pairs]);
 
   async function override(name: string, enabled: boolean) {
+    const id = generateId();
+    pendingOverride.current = id;
     await patchModelById(model.model, model.id, (current) => {
       const local = current.urlParameters ?? [];
       if (local.some((p) => p.name === name)) return current;
       return {
         ...current,
-        urlParameters: [...local, { name, value: "", enabled, id: generateId() }],
+        urlParameters: [...local, { name, value: "", enabled, id }],
       };
     });
-    forceParamsRefresh();
   }
 
   useRequestEditorEvent(
@@ -115,7 +127,7 @@ export function UrlParametersEditor({
       )}
       <BaseUrlParametersEditor
         setRef={handleInitPairEditorRef}
-        forceUpdateKey={forceUpdateKey + urlParametersKey}
+        forceUpdateKey={forceUpdateKey + urlParametersKey + overrideKey}
         onChange={onChange}
         pairs={pairs}
         stateKey={stateKey}
