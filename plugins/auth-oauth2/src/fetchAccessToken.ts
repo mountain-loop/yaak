@@ -55,10 +55,9 @@ export async function fetchAccessToken(
     });
   } else if (args.credentialsInBody) {
     httpRequest.body?.form.push({ name: "client_id", value: clientId });
-    httpRequest.body?.form.push({
-      name: "client_secret",
-      value: args.clientSecret,
-    });
+    if (args.clientSecret) {
+      httpRequest.body?.form.push({ name: "client_secret", value: args.clientSecret });
+    }
   } else {
     const value = `Basic ${Buffer.from(`${clientId}:${args.clientSecret}`).toString("base64")}`;
     httpRequest.headers?.push({ name: "Authorization", value });
