@@ -1,14 +1,16 @@
 use crate::cli::McpArgs;
+use crate::commands::send::{collect_folder_requests, send_sequentially};
 use crate::context::{CliContext, CliExecutionContext};
 use crate::plugin_events::SendContexts;
 use rand::RngExt;
+use std::collections::HashMap;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 use yaak::send::{SendHttpRequestWithPluginsParams, send_http_request_with_plugins};
 use yaak_crypto::manager::EncryptionManager;
 use yaak_http::manager::HttpConnectionManager;
-use yaak_mcp::{HostResult, McpHost, WorkspaceInfo};
+use yaak_mcp::{FolderRun, HostResult, McpHost, WorkspaceInfo};
 use yaak_models::blob_manager::BlobManager;
 use yaak_models::models::{Folder, HttpRequest, HttpResponse};
 use yaak_models::query_manager::QueryManager;
@@ -233,6 +235,56 @@ impl McpHost for CliMcpHost {
         Ok(result.response)
     }
 
+    async fn send_folder(
+        &self,
+        workspace_id: &str,
+        folder_id: &str,
+        environment_id: Option<String>,
+    ) -> HostResult<FolderRun> {
+        // The recursive queries follow parent IDs across workspace boundaries. Check
+        // the root before recursing and each request's inherited folder settings
+        // before the first send. A cycle cannot reach the workspace root.
+        let parents: HashMap<_, _> =
+            self.list_folders(workspace_id)?.into_iter().map(|f| (f.id, f.folder_id)).collect();
+        let check_folder = |id: &str| {
+            let mut id = id;
+            for _ in 0..parents.len() {
+                match parents.get(id) {
+                    Some(Some(parent)) => id = parent,
+                    Some(None) => return Ok(()),
+                    None => break,
+                }
+            }
+            Err("Folder not found or invalid in the selected workspace".to_string())
+        };
+        check_folder(folder_id)?;
+        let environment_id = environment_id.or_else(|| self.environment_id.clone());
+        if let Some(id) = &environment_id {
+            self.query_manager
+                .connect()
+                .get_environment_for_workspace(workspace_id, id)
+                .map_err(|_| "Invalid environment for the selected workspace")?;
+        }
+        let (requests, skipped) = collect_folder_requests(&self.query_manager.connect(), folder_id)
+            .map_err(|_| "Failed to list requests in folder")?;
+        for request in &requests {
+            if request.workspace_id != workspace_id {
+                return Err("HTTP request does not belong to the selected workspace".into());
+            }
+            check_folder(request.folder_id.as_deref().ok_or("Missing request folder")?)?;
+        }
+
+        let sends = requests.into_iter().map(|request| {
+            let environment_id = environment_id.clone();
+            async move {
+                let id = request.id.clone();
+                let result = self.send_http_request(workspace_id, request, environment_id).await;
+                (id, result.map(|response| response.status))
+            }
+        });
+        Ok(FolderRun::new(send_sequentially(sends, false).await, skipped.len()))
+    }
+
     fn show_toast(&self, toast: ShowToastRequest) -> HostResult<()> {
         // stdout carries the protocol
         eprintln!("[mcp] {}", toast.message);
@@ -390,13 +442,14 @@ mod tests {
                     }
                     request.extend_from_slice(&chunk[..n]);
                 }
-                tx.send(String::from_utf8(request).unwrap()).unwrap();
-                socket
-                    .write_all(
-                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
-                    )
-                    .await
-                    .unwrap();
+                let request = String::from_utf8(request).unwrap();
+                let response = if request.starts_with("GET /echo/child ") {
+                    "HTTP/1.1 503 Unavailable\r\nX-Secret: private\r\nContent-Length: 6\r\nConnection: close\r\n\r\nsecret"
+                } else {
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                };
+                tx.send(request).unwrap();
+                socket.write_all(response.as_bytes()).await.unwrap();
             }
         });
         (url, rx)
@@ -485,6 +538,7 @@ mod tests {
                 "list_folders",
                 "list_http_requests",
                 "list_workspaces",
+                "send_folder",
                 "send_http_request",
                 "show_toast",
                 "update_folder",
@@ -495,6 +549,137 @@ mod tests {
         let properties = send.input_schema["properties"].as_object().unwrap();
         assert!(properties.contains_key("environmentId"), "{properties:?}");
         assert_eq!(send.input_schema["required"], json!(["id"]));
+        let folder = tools.iter().find(|t| t.name == "send_folder").unwrap();
+        assert_eq!(folder.input_schema["required"], json!(["folderId"]));
+        let properties = folder.input_schema["properties"].as_object().unwrap();
+        assert!(properties.contains_key("environmentId"));
+        assert!(properties.contains_key("workspaceId"));
+        assert_eq!(properties.len(), 3);
+        assert!(folder.output_schema.is_some());
+        let hints = folder.annotations.as_ref().unwrap();
+        assert_eq!(hints.destructive_hint, Some(true));
+        assert_eq!(hints.read_only_hint, Some(false));
+        assert_eq!(hints.idempotent_hint, Some(false));
+        assert_eq!(hints.open_world_hint, Some(true));
+        fx.finish().await;
+    }
+
+    #[tokio::test]
+    async fn folder_sends_children_first_and_continues_after_failure() {
+        let mut fx = Fixture::new(Some("a")).await;
+        let root = fx.json("create_folder", json!({"name": "Root"})).await;
+        let child =
+            fx.json("create_folder", json!({"name": "Child", "folderId": root["id"]})).await;
+        let leaf = fx.json("create_folder", json!({"name": "Leaf", "folderId": child["id"]})).await;
+        fx.query_manager
+            .with_tx(|db| {
+                let source = &UpdateSource::Sync;
+                let echo = db.get_http_request(&fx.request_id)?;
+                for (folder, id, url) in [
+                    (&root, "rq_root", echo.url.clone()),
+                    (&child, "rq_failed", "http://127.0.0.1:invalid/private-token".into()),
+                    (&leaf, "rq_leaf", format!("{}/child", echo.url)),
+                ] {
+                    db.upsert_http_request(
+                        &HttpRequest {
+                            id: id.into(),
+                            folder_id: Some(folder["id"].as_str().unwrap().into()),
+                            url,
+                            ..echo.clone()
+                        },
+                        source,
+                    )?;
+                }
+                db.upsert_grpc_request(
+                    &yaak_models::models::GrpcRequest {
+                        workspace_id: fx.workspace_id.clone(),
+                        folder_id: Some(child["id"].as_str().unwrap().into()),
+                        ..Default::default()
+                    },
+                    source,
+                )
+            })
+            .unwrap();
+
+        let result = fx
+            .call(
+                "send_folder",
+                json!({"folderId": root["id"], "environmentId": fx.environments[2]}),
+            )
+            .await;
+        let expected = json!({
+            "results": [
+                {"requestId": "rq_leaf", "status": 503},
+                {"requestId": "rq_failed", "error": "HTTP request failed"},
+                {"requestId": "rq_root", "status": 200}
+            ],
+            "summary": {"total": 4, "succeeded": 2, "failed": 1, "skipped": 1}
+        });
+        assert_eq!(serde_json::from_str::<Value>(&text(&result)).unwrap(), expected);
+        assert_eq!(result.structured_content, Some(expected));
+        for path in ["/echo/child", "/echo"] {
+            let request = fx.received.recv().await.unwrap().to_lowercase();
+            assert!(request.starts_with(&format!("get {path} ")), "{request}");
+            assert!(request.contains("x-environment: b"), "{request}");
+        }
+        fx.ok("send_folder", json!({"folderId": leaf["id"]})).await;
+        assert_eq!(fx.next_marker().await, "a");
+        fx.finish().await;
+    }
+
+    #[tokio::test]
+    async fn folder_validates_before_sending_even_if_empty() {
+        let fx = Fixture::new(Some("a")).await;
+        let folder = fx.json("create_folder", json!({"name": "Folder"})).await;
+        let id = &folder["id"];
+        assert_eq!(
+            fx.json("send_folder", json!({"folderId": id})).await,
+            json!({"results": [], "summary": {"total": 0, "succeeded": 0, "failed": 0, "skipped": 0}})
+        );
+        fx.err("send_folder", json!({"folderId": id, "environmentId": "ev_missing"})).await;
+        fx.ok("update_http_request", json!({"id": fx.request_id, "folderId": id})).await;
+        for invalid in ["fl_missing", "", &fx.request_id, &fx.workspace_id] {
+            fx.err("send_folder", json!({"folderId": invalid})).await;
+        }
+        let other = fx
+            .query_manager
+            .with_tx(|db| {
+                let workspace = db.upsert_workspace(
+                    &Workspace { name: "Other".into(), ..Default::default() },
+                    &UpdateSource::Sync,
+                )?;
+                db.ensure_base_environment(&workspace.id)
+            })
+            .unwrap();
+        fx.err("send_folder", json!({"folderId": id})).await;
+        fx.err("send_folder", json!({"folderId": id, "workspaceId": other.workspace_id})).await;
+        for invalid in ["ev_missing", "", &other.id] {
+            fx.err(
+                "send_folder",
+                json!({"folderId": id, "workspaceId": fx.workspace_id, "environmentId": invalid}),
+            )
+            .await;
+        }
+        // A malformed foreign request must prevent even the local request from running.
+        fx.query_manager
+            .with_tx(|db| {
+                let echo = db.get_http_request(&fx.request_id)?;
+                db.upsert_http_request(
+                    &HttpRequest { id: String::new(), workspace_id: other.workspace_id, ..echo },
+                    &UpdateSource::Sync,
+                )
+            })
+            .unwrap();
+        fx.err("send_folder", json!({"folderId": id, "workspaceId": fx.workspace_id})).await;
+        fx.finish().await;
+    }
+
+    #[tokio::test]
+    async fn folder_does_not_fall_back_from_an_invalid_active_environment() {
+        let fx = Fixture::new(Some("ev_missing")).await;
+        let folder = fx.json("create_folder", json!({"name": "Folder"})).await;
+        fx.ok("update_http_request", json!({"id": fx.request_id, "folderId": folder["id"]})).await;
+        fx.err("send_folder", json!({"folderId": folder["id"]})).await;
         fx.finish().await;
     }
 

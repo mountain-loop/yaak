@@ -77,6 +77,19 @@ pub struct SendHttpRequestParams {
     pub workspace_id: Option<String>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SendFolderParams {
+    #[schemars(description = "The folder ID to send")]
+    pub folder_id: String,
+    #[schemars(
+        description = "Environment ID for this run only; defaults to the active environment"
+    )]
+    pub environment_id: Option<String>,
+    #[schemars(description = WORKSPACE_ID)]
+    pub workspace_id: Option<String>,
+}
+
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateHttpRequestParams {

@@ -54,7 +54,7 @@ async fn mcp_serves_tools_over_stdio() {
         serde_json::from_str::<Value>(&text).unwrap()
     };
 
-    assert_eq!(client.list_all_tools().await.unwrap().len(), 15);
+    assert!(client.list_all_tools().await.unwrap().iter().any(|t| t.name == "send_folder"));
     assert_eq!(
         call("list_workspaces", json!({})).await,
         json!([{ "id": "wk_test", "name": "Seed Workspace" }])
@@ -266,7 +266,10 @@ async fn mcp_show_toast_prints_the_message_to_stderr() {
 
 /// Spawns `yaak mcp --http` with `args` and returns the child, the URL it
 /// printed, and the token it printed or was given.
-async fn spawn_http(data_dir: &std::path::Path, args: &[&str]) -> (tokio::process::Child, String, String) {
+async fn spawn_http(
+    data_dir: &std::path::Path,
+    args: &[&str],
+) -> (tokio::process::Child, String, String) {
     use tokio::io::AsyncBufReadExt;
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_yaak"))
@@ -363,8 +366,16 @@ async fn mcp_http_requires_the_token() {
     let list = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {} });
     let (status, _, body) = post(&client, &url, auth, Some(&session), list).await;
     assert_eq!(status, reqwest::StatusCode::OK);
-    let tools = body.unwrap()["result"]["tools"].as_array().unwrap().len();
-    assert_eq!(tools, 15);
+    let body = body.unwrap();
+    let tools = body["result"]["tools"].as_array().unwrap();
+    assert!(tools.iter().any(|tool| tool["name"] == "send_folder"));
+
+    let send = json!({
+        "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+        "params": {"name": "send_folder", "arguments": {"folderId": "fl_test"}}
+    });
+    let (status, _, _) = post(&client, &url, None, Some(&session), send).await;
+    assert_eq!(status, reqwest::StatusCode::UNAUTHORIZED);
 
     child.kill().await.unwrap();
 }
