@@ -103,16 +103,30 @@ describe("SettingsGeneral", () => {
     const html = render(<SettingsGeneral view={stubView()} callbacks={callbacks} />);
     const t = text(html);
     expect(t).toContain("Choose whether Yaak Proxy should use stable releases or beta releases.");
-    expect(t).toContain("Download Yaak Proxy updates in the background");
+    expect(t).not.toContain("Automatically download updates");
+    expect(html).toContain('title="Check for updates"');
     expect(t).toContain("Current Yaak Proxy version. 2026.11.0");
     expect(t).toContain("/data/app.yaak.proxy");
     expect(t).toContain("/logs/app.yaak.proxy");
     expect(html).toContain('title="Reveal in Finder"');
     // The channel select shows the value it was given
     expect(html).toMatch(/<option value="beta" selected="">Beta<\/option>/);
-    // Manual updates leave the auto-download row disabled
-    expect(html).toMatch(
-      /aria-disabled="true"[^>]*>(?:(?!aria-disabled).)*Automatically download/s,
+  });
+
+  test.each([
+    [true, true, "Automatic"],
+    [true, false, "Manual"],
+    [false, true, "Manual"],
+    [false, false, "Manual"],
+  ] as const)("checks %s and downloads %s show %s", (autoupdate, autoDownloadUpdates, mode) => {
+    const view = stubView();
+    view.values = { ...view.values, autoupdate, autoDownloadUpdates };
+    const html = render(<SettingsGeneral view={view} callbacks={callbacks} />);
+    expect(html).toContain(`selected="">${mode}</option>`);
+    expect(text(html)).toContain(
+      mode === "Automatic"
+        ? "Check for and download updates in the background. Ask before installing."
+        : "Only check for updates when requested.",
     );
   });
 

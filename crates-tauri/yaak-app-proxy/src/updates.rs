@@ -82,6 +82,9 @@ async fn check<R: Runtime>(
     trigger: UpdateTrigger,
     auto_download: bool,
 ) -> Result<bool, String> {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tauri::Listener;
     use tauri_plugin_updater::UpdaterExt;
 
     // One check and one update at a time, whichever window or trigger asks
@@ -99,7 +102,7 @@ async fn check<R: Runtime>(
 
     info!("Checking for updates mode={mode} trigger={}", trigger.header_value());
     let endpoint = tauri::Url::parse(&endpoint()).map_err(|e| e.to_string())?;
-    let update = window
+    let updater = window
         .updater_builder()
         .endpoints(vec![endpoint])
         .and_then(|b| b.header("X-Update-Mode", mode.to_string()))
@@ -107,12 +110,30 @@ async fn check<R: Runtime>(
         .and_then(|b| b.header("X-Update-Trigger", trigger.header_value()))
         .and_then(|b| b.header("X-Install-Mode", "unknown"))
         .and_then(|b| b.build())
-        .map_err(|e| e.to_string())?
-        .check()
-        .await
         .map_err(|e| e.to_string())?;
 
-    let Some(update) = update else {
+    // The proxy keeps preferences in the windows. Watch their existing settings broadcast
+    // so switching to Manual during a check cannot start a new background download.
+    let disabled = Arc::new(AtomicBool::new(false));
+    let listener = (trigger == UpdateTrigger::Background).then(|| {
+        let disabled = disabled.clone();
+        window.app_handle().listen("settings_values_changed", move |event| {
+            if let Ok(message) = serde_json::from_str::<serde_json::Value>(event.payload())
+                && (message["values"]["autoupdate"] == false
+                    || message["values"]["autoDownloadUpdates"] == false)
+            {
+                disabled.store(true, Ordering::Relaxed);
+            }
+        })
+    });
+    let update = updater.check().await;
+    if let Some(id) = listener {
+        window.app_handle().unlisten(id);
+        if disabled.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
+    }
+    let Some(update) = update.map_err(|e| e.to_string())? else {
         return Ok(false);
     };
     let file = artifact_file_name(update.download_url.path());
@@ -439,6 +460,61 @@ mod race_tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         panic!("the update run never ended: {:?}", gate.state());
+    }
+
+    #[test]
+    fn switching_to_manual_during_a_check_stops_the_download() {
+        let _serial = serial();
+        let app = mock_app(serve_update());
+        let _clean = CleanUp(app.handle().clone());
+        let main = window(&app, "main_0");
+        let (found, ()) = tauri::async_runtime::block_on(async {
+            // Poll the check up to its network request before broadcasting the change.
+            tokio::join!(
+                biased;
+                check(&main, UpdateMode::Beta, UpdateTrigger::Background, true),
+                async {
+                    app.emit(
+                        "settings_values_changed",
+                        serde_json::json!({
+                            "from": "settings",
+                            "values": { "autoupdate": false, "autoDownloadUpdates": false }
+                        }),
+                    )
+                    .unwrap();
+                }
+            )
+        });
+        assert_eq!(found, Ok(false));
+        assert_eq!(app.state::<UpdateGate>().state(), yaak_updater::UpdateState::Idle);
+    }
+
+    #[test]
+    fn automatic_download_precedes_the_install_prompt() {
+        let _serial = serial();
+        let app = mock_app(serve_update());
+        let _clean = CleanUp(app.handle().clone());
+        let main = window(&app, "main_0");
+        let rx = record(&[&main]);
+        let found = tauri::async_runtime::block_on(check(
+            &main,
+            UpdateMode::Beta,
+            UpdateTrigger::Background,
+            true,
+        ));
+        assert_eq!(found, Ok(true));
+        // The test server takes 1.5 seconds to serve the download.
+        assert!(drain(&rx).is_empty());
+        assert_eq!(
+            app.state::<UpdateGate>().state(),
+            yaak_updater::UpdateState::Downloading { version: "99.0.0".into() }
+        );
+        let prompt = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(prompt.event, yaak_updater::UPDATE_AVAILABLE_EVENT);
+        let reply = reply_id(&prompt);
+        ack(&app, &reply);
+        answer(&app, &reply, serde_json::json!({ "type": "action", "action": "skip" }));
+        wait_for_idle(&app);
     }
 
     /// The main window and Settings each check, as their Check for Updates… and Settings button
