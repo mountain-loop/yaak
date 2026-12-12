@@ -67,7 +67,9 @@ export async function getOrRefreshAccessToken(
 
   if (credentialsInBody) {
     httpRequest.body?.form.push({ name: "client_id", value: clientId });
-    httpRequest.body?.form.push({ name: "client_secret", value: clientSecret });
+    if (clientSecret) {
+      httpRequest.body?.form.push({ name: "client_secret", value: clientSecret });
+    }
   } else {
     const value = `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString("base64")}`;
     httpRequest.headers?.push({ name: "Authorization", value });
