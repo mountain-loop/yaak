@@ -390,9 +390,22 @@ async fn build_plugin_reply(
                 );
                 let render_options = RenderOptions::throw();
 
+                let inherited = match host_context
+                    .query_manager
+                    .connect()
+                    .inherited_http_query_parameters(&http_request)
+                {
+                    Ok(params) => params,
+                    Err(err) => {
+                        return Some(InternalEventPayload::ErrorResponse(ErrorResponse {
+                            error: format!("Failed to resolve query parameters: {err}"),
+                        }));
+                    }
+                };
                 match render_http_request(
                     &http_request,
                     environment_chain,
+                    inherited,
                     &template_callback,
                     &render_options,
                 )

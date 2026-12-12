@@ -88,6 +88,7 @@ export interface HttpRequestPaneViewProps {
 
   /** Parameters to edit, when the app derives more than the request's own (path placeholders) */
   urlParameterPairs?: EditablePair[];
+  inheritedParameterCount?: number;
   urlParametersForceUpdateKey?: string;
   onUrlParametersChange?: PairEditorProps["onChange"];
   onUrlParametersRef?: (handle: PairEditorHandle) => void;
@@ -156,6 +157,7 @@ export function HttpRequestPaneView({
   onSendJsonCommentsChange,
   jsonNoticeStorageKey,
   urlParameterPairs,
+  inheritedParameterCount = 0,
   urlParametersForceUpdateKey,
   onUrlParametersChange,
   onUrlParametersRef,
@@ -198,7 +200,7 @@ export function HttpRequestPaneView({
       },
       {
         value: REQUEST_TAB_PARAMS,
-        rightSlot: <CountBadge count={paramPairs.length} />,
+        rightSlot: <CountBadge count={paramPairs.length + inheritedParameterCount} />,
         label: "Params",
       },
       ...(headersTabs ?? [
@@ -227,6 +229,7 @@ export function HttpRequestPaneView({
       headerCount,
       headersTabs,
       numParams,
+      inheritedParameterCount,
       paramPairs.length,
       request.auth,
       request.bodyType,
@@ -254,35 +257,35 @@ export function HttpRequestPaneView({
       className={classNames(className, "h-full grid grid-rows-[auto_minmax(0,1fr)] grid-cols-1")}
     >
       {urlLine ?? (
-      <UrlBar
-        stateKey={`url.${request.id}`}
-        key={urlBarKey}
-        url={request.url}
-        placeholder={urlPlaceholder}
-        onPasteOverwrite={onUrlPasteOverwrite}
-        autocomplete={urlAutocomplete}
-        onSend={onSend}
-        onCancel={onCancel}
-        onUrlChange={onUrlChange}
-        readOnly={readOnly}
-        sendHotkeyAction={readOnly ? undefined : sendHotkeyAction}
-        focusHotkeyAction={readOnly ? undefined : focusHotkeyAction}
-        leftSlot={
-          <div className="py-0.5">
-            {methodSlot ?? (
-              <RequestMethodDropdown
-                method={request.method}
-                colored={methodColored}
-                onChange={onMethodChange}
-                readOnly={readOnly}
-                className="ml-0.5 h-full!"
-              />
-            )}
-          </div>
-        }
-        forceUpdateKey={urlForceUpdateKey ?? forceUpdateKey}
-        isLoading={isSending}
-      />
+        <UrlBar
+          stateKey={`url.${request.id}`}
+          key={urlBarKey}
+          url={request.url}
+          placeholder={urlPlaceholder}
+          onPasteOverwrite={onUrlPasteOverwrite}
+          autocomplete={urlAutocomplete}
+          onSend={onSend}
+          onCancel={onCancel}
+          onUrlChange={onUrlChange}
+          readOnly={readOnly}
+          sendHotkeyAction={readOnly ? undefined : sendHotkeyAction}
+          focusHotkeyAction={readOnly ? undefined : focusHotkeyAction}
+          leftSlot={
+            <div className="py-0.5">
+              {methodSlot ?? (
+                <RequestMethodDropdown
+                  method={request.method}
+                  colored={methodColored}
+                  onChange={onMethodChange}
+                  readOnly={readOnly}
+                  className="ml-0.5 h-full!"
+                />
+              )}
+            </div>
+          }
+          forceUpdateKey={urlForceUpdateKey ?? forceUpdateKey}
+          isLoading={isSending}
+        />
       )}
       <Tabs
         ref={tabsRef}

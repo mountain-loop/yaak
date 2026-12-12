@@ -21,6 +21,7 @@ pub mod models_ops;
 pub mod path_placeholders;
 pub mod queries;
 pub mod query_manager;
+pub mod query_parameters;
 pub mod render;
 pub mod util;
 

@@ -239,8 +239,10 @@ async fn handle_host_plugin_request<R: Runtime>(
                 req.purpose.clone(),
             );
             let opt = &RenderOptions { error_behavior: RenderErrorBehavior::Throw };
+            let inherited = window.db().inherited_http_query_parameters(&req.http_request)?;
             let http_request =
-                render_http_request(&req.http_request, environment_chain, &cb, opt).await?;
+                render_http_request(&req.http_request, environment_chain, inherited, &cb, opt)
+                    .await?;
             Ok(Some(InternalEventPayload::RenderHttpRequestResponse(RenderHttpRequestResponse {
                 http_request,
             })))

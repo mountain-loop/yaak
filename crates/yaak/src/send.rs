@@ -28,6 +28,7 @@ use yaak_models::models::{
     ProxySettingAuth, ResolvedHttpRequestSettings,
 };
 use yaak_models::query_manager::QueryManager;
+use yaak_models::query_parameters::InheritedQueryParameters;
 use yaak_models::render::render_http_request;
 use yaak_models::util::{UpdateSource, generate_prefixed_id};
 use yaak_plugins::events::{
@@ -237,7 +238,7 @@ pub struct SendHttpRequestByIdParams<'a, T: TemplateCallback> {
     pub executor: &'a dyn SendRequestExecutor,
 }
 
-/// An [`HttpRequest`] carrying the authentication and headers it inherits from its folder or
+/// An [`HttpRequest`] carrying authentication, headers and query layers from its folder or
 /// workspace, alongside the id of the model that authentication came from.
 ///
 /// Sending requires inheritance to be applied first, and this type is the only way to say it has
@@ -247,6 +248,7 @@ pub struct SendHttpRequestByIdParams<'a, T: TemplateCallback> {
 /// than something a new call site forgets.
 #[derive(Clone)]
 pub struct ResolvedHttpRequest {
+    inherited: InheritedQueryParameters,
     request: HttpRequest,
     auth_context_id: String,
 }
@@ -255,7 +257,7 @@ impl ResolvedHttpRequest {
     /// Declare a request already resolved, for callers with no database to resolve against. The
     /// caller owns the promise that inherited authentication and headers are applied.
     pub fn assume_resolved(request: HttpRequest, auth_context_id: String) -> Self {
-        Self { request, auth_context_id }
+        Self { request, auth_context_id, inherited: Default::default() }
     }
 
     pub fn request(&self) -> &HttpRequest {
@@ -264,10 +266,6 @@ impl ResolvedHttpRequest {
 
     pub fn auth_context_id(&self) -> &str {
         &self.auth_context_id
-    }
-
-    fn into_parts(self) -> (HttpRequest, String) {
-        (self.request, self.auth_context_id)
     }
 }
 
@@ -436,7 +434,7 @@ pub fn resolve_send_inputs(
     })
 }
 
-/// Apply the authentication and headers a request inherits from its folder or workspace.
+/// Load inherited authentication, headers and query layers for rendering.
 pub fn resolve_inherited_request(
     query_manager: &QueryManager,
     request: &HttpRequest,
@@ -450,6 +448,9 @@ pub fn resolve_inherited_request(
         .map_err(SendHttpRequestError::ResolveRequestInheritance)?;
 
     Ok(ResolvedHttpRequest {
+        inherited: db
+            .inherited_http_query_parameters(request)
+            .map_err(SendHttpRequestError::ResolveRequestInheritance)?,
         request: HttpRequest { authentication_type, authentication, headers, ..request.clone() },
         auth_context_id,
     })
@@ -581,7 +582,7 @@ pub async fn send_http_request<T: TemplateCallback>(
     params: SendHttpRequestParams<'_, T>,
 ) -> Result<SendHttpRequestResult> {
     let HttpSendInputs { request, environment_chain, runtime_config, cookie_store } = params.inputs;
-    let (request, auth_context_id) = request.into_parts();
+    let ResolvedHttpRequest { request, auth_context_id, inherited } = request;
     let storage = params.storage;
     let send_options = runtime_config.send_options();
     let resolved_settings = &runtime_config.settings;
@@ -594,6 +595,7 @@ pub async fn send_http_request<T: TemplateCallback>(
     let rendered_request = render_http_request(
         &request,
         environment_chain,
+        inherited,
         params.template_callback,
         &RenderOptions::throw(),
     )
