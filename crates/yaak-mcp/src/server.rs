@@ -113,6 +113,17 @@ impl<H: McpHost> YaakMcpServer<H> {
     }
 
     #[tool(
+        name = "list_environments",
+        title = "List Environments",
+        description = "List the base and selectable sub-environments in a workspace with variable names only. Pass an id as environmentId to send_http_request or send_folder.",
+        annotations(read_only_hint = true)
+    )]
+    async fn list_environments(&self, Parameters(p): Parameters<WorkspaceParams>) -> ToolResult {
+        let workspace = self.resolve_workspace(p.workspace_id.as_deref())?;
+        to_json(&self.host.list_environments(&workspace.id)?)
+    }
+
+    #[tool(
         name = "get_environment_id",
         title = "Get Environment ID",
         description = "Get the current environment ID"

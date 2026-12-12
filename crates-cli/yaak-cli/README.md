@@ -41,6 +41,15 @@ Any MCP client can run the server over stdio:
 }
 ```
 
+Use `list_environments` over stdio or HTTP to find an `environmentId` for
+`send_http_request` or `send_folder`. Pass `workspaceId` from `list_workspaces` when
+multiple workspaces are open. The base environment comes first, followed by
+sub-environments in sort priority, name and ID order. Folder environments are excluded.
+
+Each entry contains `id`, `name`, `isBase`, `parentId`, `color` and `variableNames`.
+Only variable names defined on that environment are listed. Values stay private.
+Listing leaves the active environment reported by `get_environment_id` unchanged.
+
 Use `send_folder` with a `folderId` from `list_folders` to send every HTTP request in
 that folder and its subfolders. **This can modify remote data.** Supply `workspaceId`
 if multiple workspaces are open. Optional `environmentId` overrides the active

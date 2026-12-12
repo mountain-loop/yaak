@@ -54,7 +54,10 @@ async fn mcp_serves_tools_over_stdio() {
         serde_json::from_str::<Value>(&text).unwrap()
     };
 
-    assert!(client.list_all_tools().await.unwrap().iter().any(|t| t.name == "send_folder"));
+    let tools = client.list_all_tools().await.unwrap();
+    assert!(tools.iter().any(|t| t.name == "send_folder"));
+    assert!(tools.iter().any(|t| t.name == "list_environments"));
+    assert_eq!(call("list_environments", json!({})).await, json!([]));
     assert_eq!(
         call("list_workspaces", json!({})).await,
         json!([{ "id": "wk_test", "name": "Seed Workspace" }])
@@ -337,6 +340,7 @@ async fn mcp_http_requires_the_token() {
     let temp_dir = TempDir::new().expect("Failed to create temp dir");
     let data_dir = temp_dir.path();
     seed_workspace(data_dir, "wk_test");
+    let base = query_manager(data_dir).with_tx(|db| db.ensure_base_environment("wk_test")).unwrap();
     let (mut child, url, token) = spawn_http(data_dir, &["--token", "s3cret"]).await;
     assert_eq!(token, "s3cret");
     assert!(url.starts_with("http://127.0.0.1:"), "{url}");
@@ -369,6 +373,20 @@ async fn mcp_http_requires_the_token() {
     let body = body.unwrap();
     let tools = body["result"]["tools"].as_array().unwrap();
     assert!(tools.iter().any(|tool| tool["name"] == "send_folder"));
+    assert!(tools.iter().any(|tool| tool["name"] == "list_environments"));
+
+    let list = json!({
+        "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+        "params": {"name": "list_environments", "arguments": {"workspaceId": "wk_test"}}
+    });
+    let (status, _, _) = post(&client, &url, None, Some(&session), list.clone()).await;
+    assert_eq!(status, reqwest::StatusCode::UNAUTHORIZED);
+    let (status, _, body) = post(&client, &url, auth, Some(&session), list).await;
+    assert_eq!(status, reqwest::StatusCode::OK);
+    let body = body.unwrap();
+    let text = body["result"]["content"][0]["text"].as_str().unwrap();
+    let environments: Value = serde_json::from_str(text).unwrap();
+    assert_eq!(environments[0]["id"], base.id);
 
     let send = json!({
         "jsonrpc": "2.0", "id": 3, "method": "tools/call",
