@@ -191,7 +191,11 @@ export {
   SettingsDialog,
 } from "./components/settings/SettingsDialog";
 export type { SettingsGeneralProps } from "./components/settings/SettingsGeneral";
-export { SettingsGeneral, SettingsUpdatesSection } from "./components/settings/SettingsGeneral";
+export {
+  automaticUpdatesEnabled,
+  SettingsGeneral,
+  SettingsUpdatesSection,
+} from "./components/settings/SettingsGeneral";
 export type { SettingsInterfaceProps } from "./components/settings/SettingsInterface";
 export { SettingsInterface } from "./components/settings/SettingsInterface";
 export type { SettingsLicenseProps } from "./components/settings/SettingsLicense";

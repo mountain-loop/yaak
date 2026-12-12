@@ -1,6 +1,7 @@
 import { getVersion } from "@tauri-apps/api/app";
 import type { UpdateInfo, UpdateResponse, UpdateState } from "@yaakapp-internal/tauri-updater";
 import {
+  automaticUpdatesEnabled,
   minPromiseMillis,
   type SettingsValues,
   showToast,
@@ -42,7 +43,7 @@ export function checkArgs(values: SettingsValues, background: boolean) {
   return {
     channel: values.updateChannel,
     background,
-    autoDownload: values.autoDownloadUpdates,
+    autoDownload: automaticUpdatesEnabled(values),
   };
 }
 
@@ -81,7 +82,7 @@ export async function checkForUpdatesNow(store: Store): Promise<void> {
 /** A quiet check, as the settings allow; the backend keeps to the channel's interval */
 function checkInBackground(store: Store) {
   const values = store.get(settingsValuesAtom);
-  if (!values.autoupdate) return;
+  if (!automaticUpdatesEnabled(values)) return;
   command<boolean>("cmd_check_for_updates", checkArgs(values, true)).catch((err) =>
     console.warn("Failed to check for updates", err),
   );

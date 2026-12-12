@@ -159,7 +159,7 @@ fn get_updater_status<R: Runtime>(app_handle: &AppHandle<R>) -> &'static str {
     #[cfg(all(feature = "updater", target_os = "linux"))]
     {
         let settings = app_handle.db().get_settings();
-        if !settings.autoupdate {
+        if !settings.automatic_updates_enabled() {
             // Updates are explicitly disabled
             "disabled"
         } else if std::env::var("APPIMAGE").is_err() {
@@ -174,6 +174,6 @@ fn get_updater_status<R: Runtime>(app_handle: &AppHandle<R>) -> &'static str {
     #[cfg(all(feature = "updater", not(target_os = "linux")))]
     {
         let settings = app_handle.db().get_settings();
-        if settings.autoupdate { "enabled" } else { "disabled" }
+        if settings.automatic_updates_enabled() { "enabled" } else { "disabled" }
     }
 }
