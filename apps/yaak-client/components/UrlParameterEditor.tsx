@@ -12,7 +12,10 @@ import {
 } from "@yaakapp-internal/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRequestEditor, useRequestEditorEvent } from "../hooks/useRequestEditor";
-import type { InheritedParameter } from "../lib/inheritedQueryParameters";
+import {
+  canOverrideQueryParameter,
+  type InheritedParameter,
+} from "../lib/inheritedQueryParameters";
 
 type Props = {
   model: Workspace | Folder | HttpRequest | WebsocketRequest;
@@ -50,12 +53,14 @@ export function UrlParametersEditor({
     }
   }, [pairs]);
 
-  async function override(name: string, enabled: boolean) {
+  async function override(row: InheritedParameter, enabled: boolean) {
     const id = generateId();
     pendingOverride.current = id;
     await patchModelById(model.model, model.id, (current) => {
       const local = current.urlParameters ?? [];
-      if (local.some((p) => p.name === name)) return current;
+      if (!canOverrideQueryParameter(row, local, "url" in current ? current.url : ""))
+        return current;
+      const name = row.pair.name;
       return {
         ...current,
         urlParameters: [...local, { name, value: "", enabled, id }],
@@ -93,36 +98,47 @@ export function UrlParametersEditor({
             </>
           }
         >
-          {inherited.map(({ pair, source, first }, i) => (
-            <div
-              key={i}
-              className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2 py-1"
-            >
-              <div className="min-w-0">
-                <div className="font-mono truncate" title={pair.name}>
-                  {pair.name}
+          {inherited.map((row, i) => {
+            const { pair, source, action } = row;
+            return (
+              <div
+                key={i}
+                className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2 py-1"
+              >
+                <div className="min-w-0">
+                  <div className="font-mono truncate" title={pair.name}>
+                    {pair.name}
+                  </div>
+                  <div className="text-xs text-text-subtle truncate" title={source.name}>
+                    {source.model === "workspace" ? "Workspace" : "Folder"} · {source.name}
+                  </div>
                 </div>
-                <div className="text-xs text-text-subtle truncate" title={source.name}>
-                  {source.model === "workspace" ? "Workspace" : "Folder"} · {source.name}
+                <span className="font-mono truncate" title={pair.value}>
+                  {pair.value}
+                </span>
+                <div className="flex gap-1">
+                  {action === "dynamic" && (
+                    <span
+                      className="text-xs text-text-subtle"
+                      title="A query name or URL depends on a template that cannot be resolved safely in the editor."
+                    >
+                      Resolved at send time
+                    </span>
+                  )}
+                  {action === "override" && (
+                    <>
+                      <Button size="xs" variant="border" onClick={() => override(row, true)}>
+                        Override
+                      </Button>
+                      <Button size="xs" variant="border" onClick={() => override(row, false)}>
+                        Disable
+                      </Button>
+                    </>
+                  )}
                 </div>
               </div>
-              <span className="font-mono truncate" title={pair.value}>
-                {pair.value}
-              </span>
-              <div className="flex gap-1">
-                {first && (
-                  <>
-                    <Button size="xs" variant="border" onClick={() => override(pair.name, true)}>
-                      Override
-                    </Button>
-                    <Button size="xs" variant="border" onClick={() => override(pair.name, false)}>
-                      Disable
-                    </Button>
-                  </>
-                )}
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </DetailsBanner>
       )}
       <BaseUrlParametersEditor
