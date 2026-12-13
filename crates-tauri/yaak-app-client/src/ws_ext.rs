@@ -279,11 +279,8 @@ pub async fn cmd_ws_connect<R: Runtime>(
         // Path/HttpOnly/Secure attributes even though WS upgrades are HTTP requests
         let http_url = convert_ws_url_to_http(&url);
         if let Some(cookie_header_value) = store.get_cookie_header(&http_url) {
-            debug!("Inserting cookies into WS upgrade to {}: {}", url, cookie_header_value);
-            headers.insert(
-                http::HeaderName::from_static("cookie"),
-                HeaderValue::from_str(&cookie_header_value).unwrap(),
-            );
+            debug!("Adding jar cookies to WS upgrade");
+            insert_cookie_header(&mut headers, &cookie_header_value);
         }
     }
 
@@ -461,6 +458,28 @@ pub async fn cmd_ws_connect<R: Runtime>(
     Ok(connection)
 }
 
+/// Send a single Cookie field, with request rows in order before the jar cookies.
+fn insert_cookie_header(headers: &mut http::HeaderMap, jar: &str) {
+    let mut merged = Vec::new();
+    for value in headers.get_all(http::header::COOKIE) {
+        let row = value.as_bytes().trim_ascii();
+        if !row.is_empty() {
+            merged.extend_from_slice(row);
+            merged.extend_from_slice(b"; ");
+        }
+    }
+    merged.extend_from_slice(jar.as_bytes());
+
+    let Ok(mut value) = HeaderValue::from_bytes(&merged) else {
+        warn!("Invalid WS cookie header, keeping request cookies");
+        return;
+    };
+    value.set_sensitive(true);
+    if headers.try_insert(http::header::COOKIE, value).is_err() {
+        warn!("Too many WS headers to add jar cookies");
+    }
+}
+
 /// Convert WS URL to HTTP URL for cookie filtering
 /// WebSocket upgrade requests are HTTP requests initially, so HttpOnly cookies should apply
 fn convert_ws_url_to_http(ws_url: &Url) -> Url {
@@ -479,4 +498,106 @@ fn convert_ws_url_to_http(ws_url: &Url) -> Url {
     }
 
     http_url
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use http::HeaderMap;
+    use http::header::COOKIE;
+
+    #[test]
+    fn insert_cookie_header_sets_jar_cookies() {
+        let mut headers = HeaderMap::new();
+
+        insert_cookie_header(&mut headers, "session=abc");
+
+        assert_eq!(headers.get(http::header::COOKIE).unwrap(), "session=abc");
+    }
+
+    #[test]
+    fn insert_cookie_header_replaces_blank_request_cookie_header() {
+        for blanks in [&[""][..], &[" \t "], &["", " \t "]] {
+            let mut headers = HeaderMap::new();
+            for blank in blanks {
+                headers.append(COOKIE, HeaderValue::from_static(blank));
+            }
+
+            insert_cookie_header(&mut headers, "session=abc");
+
+            let values = headers.get_all(COOKIE).iter().collect::<Vec<_>>();
+            assert_eq!(values, ["session=abc"]);
+        }
+    }
+
+    #[test]
+    fn insert_cookie_header_keeps_request_cookie_header() {
+        let mut headers = HeaderMap::new();
+        headers.insert(http::header::COOKIE, HeaderValue::from_static("custom=1"));
+
+        insert_cookie_header(&mut headers, "session=abc");
+
+        assert_eq!(headers.get(http::header::COOKIE).unwrap(), "custom=1; session=abc");
+    }
+
+    #[test]
+    fn insert_cookie_header_preserves_repeats_and_skips_blank_rows() {
+        let mut headers = HeaderMap::new();
+        for row in ["", " id=1 ", " \t ", "id=2", "id=2"] {
+            headers.append(COOKIE, HeaderValue::from_static(row));
+        }
+
+        insert_cookie_header(&mut headers, "id=3");
+
+        let values = headers.get_all(COOKIE).iter().collect::<Vec<_>>();
+        assert_eq!(values, ["id=1; id=2; id=2; id=3"]);
+    }
+
+    #[test]
+    fn insert_cookie_header_preserves_opaque_bytes() {
+        let mut headers = HeaderMap::new();
+        headers.append(COOKIE, HeaderValue::from_bytes(b"opaque=\xff").unwrap());
+
+        insert_cookie_header(&mut headers, "session=abc");
+
+        assert_eq!(headers[COOKIE].as_bytes(), b"opaque=\xff; session=abc");
+    }
+
+    #[test]
+    fn invalid_jar_keeps_request_cookies() {
+        let mut headers = HeaderMap::new();
+        headers.append(COOKIE, HeaderValue::from_static("custom=1"));
+
+        insert_cookie_header(&mut headers, "bad=\r\n");
+
+        assert_eq!(headers[COOKIE], "custom=1");
+    }
+
+    #[tokio::test]
+    async fn upgrade_sends_request_cookies_before_jar_cookies() {
+        use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!("ws://{}", listener.local_addr().unwrap())).unwrap();
+        let http_url = convert_ws_url_to_http(&url);
+        let store = CookieStore::new();
+        store.store_cookies_from_response(&http_url, &["session=abc; HttpOnly".into()]);
+        let mut headers = HeaderMap::new();
+        headers.append("Cookie", HeaderValue::from_static("user=Greg"));
+        headers.append("cOoKiE", HeaderValue::from_static("theme=dark"));
+        insert_cookie_header(&mut headers, &store.get_cookie_header(&http_url).unwrap());
+
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            tokio_tungstenite::accept_hdr_async(stream, |request: &Request, response: Response| {
+                let values = request.headers().get_all(COOKIE).iter().collect::<Vec<_>>();
+                assert_eq!(values, ["user=Greg; theme=dark; session=abc"]);
+                Ok(response)
+            })
+            .await
+            .unwrap()
+        });
+        yaak_ws::ws_connect(url.as_str(), headers, true, None, 0).await.unwrap();
+        server.await.unwrap();
+    }
 }
