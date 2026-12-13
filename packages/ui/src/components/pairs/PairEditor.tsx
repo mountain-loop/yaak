@@ -10,7 +10,7 @@ import {
   useSensors,
 } from "@dnd-kit/core";
 import classNames from "classnames";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRandomKey } from "../../hooks/useRandomKey";
 import { useToggle } from "../../hooks/useToggle";
 import { computeSideForDragMove } from "../../lib/dnd";
@@ -454,6 +454,7 @@ type PairEditorRowProps = {
   isLast?: boolean;
   disabled?: boolean;
   disableDrag?: boolean;
+  readOnlyActions?: ReactNode;
   readOnly?: boolean;
   index: number;
   isDraggingGlobal?: boolean;
@@ -505,6 +506,7 @@ export function PairEditorRow({
   onFocusValue,
   pair,
   readOnly,
+  readOnlyActions,
   stateKey,
   valueAutocomplete,
   valueAutocompleteFunctions,
@@ -702,6 +704,8 @@ export function PairEditorRow({
         <span className="w-4" />
       )}
       <div
+        // Template tags can open editing dialogs even inside a disabled editor.
+        inert={disabled && readOnly}
         className={classNames(
           "grid items-center",
           "@xs:gap-2 @xs:grid-rows-1! @xs:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]!",
@@ -790,7 +794,9 @@ export function PairEditorRow({
           )}
         </div>
       </div>
-      {readOnly ? null : allowFileValues ? (
+      {readOnly ? (
+        readOnlyActions
+      ) : allowFileValues ? (
         <FileActionsDropdown
           pair={pair}
           onChangeFile={handleChangeValueFile}
