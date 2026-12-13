@@ -6,48 +6,55 @@ import type {
   WebsocketRequest,
   Workspace,
 } from "@yaakapp-internal/models";
-import { foldersAtom, workspacesAtom } from "@yaakapp-internal/models";
-import { atom, useAtomValue } from "jotai";
+import { patchModelById } from "@yaakapp-internal/models";
+import { useMemo } from "react";
 import { defaultHeaders } from "../lib/defaultHeaders";
-
-const ancestorsAtom = atom((get) => [...get(foldersAtom), ...get(workspacesAtom)]);
+import { inheritedRows } from "../lib/inheritedQueryParameters";
+import { useInheritedNameResolver } from "./useInheritedQueryParameters";
+import { useModelAncestors } from "./useModelAncestors";
 
 export type HeaderModel = HttpRequest | GrpcRequest | WebsocketRequest | Folder | Workspace;
 
-export function useInheritedHeaders(baseModel: HeaderModel | null) {
-  const parents = useAtomValue(ancestorsAtom);
+function localHeaders(model: HeaderModel) {
+  return model.model === "grpc_request" ? model.metadata : model.headers;
+}
 
-  if (baseModel == null) return [];
-  if (baseModel.model === "workspace") return defaultHeaders;
-
-  const next = (child: HeaderModel): HttpRequestHeader[] => {
-    // Short-circuit at workspace level - return global defaults + workspace headers
-    if (child.model === "workspace") {
-      return [...defaultHeaders, ...child.headers];
-    }
-
-    // Recurse up the tree
-    const parent = parents.find((p) => {
-      if (child.folderId) return p.id === child.folderId;
-      return p.id === child.workspaceId;
-    });
-
-    // Failed to find parent (should never happen)
-    if (parent == null) {
-      return [];
-    }
-
-    const headers = next(parent);
-    return [...headers, ...parent.headers];
-  };
-
-  const allHeaders = next(baseModel);
-
-  // Deduplicate by header name (case-insensitive), keeping the latest (most specific) value
-  const headersByName = new Map<string, HttpRequestHeader>();
-  for (const header of allHeaders) {
-    headersByName.set(header.name.toLowerCase(), header);
-  }
-
-  return Array.from(headersByName.values());
+export function useInheritedHeaders(model: HeaderModel | null) {
+  const ancestors = useModelAncestors(model);
+  const resolve = useInheritedNameResolver(model, ancestors);
+  return useMemo(() => {
+    if (!model) return undefined;
+    const resolveName = (name: string) => resolve(name)?.toLowerCase() ?? null;
+    const claims = (local: HttpRequestHeader[]) => new Set(local.map((p) => resolveName(p.name)));
+    const layers = [
+      ...ancestors.map((parent) => ({
+        label: (parent.model === "folder" ? "Folder" : "Workspace") + " · " + parent.name,
+        headers: parent.headers,
+      })),
+      { label: "Defaults", headers: defaultHeaders },
+    ];
+    const rows = inheritedRows(
+      layers,
+      (layer) => layer.headers,
+      claims(localHeaders(model)),
+      resolveName,
+    );
+    return {
+      rows,
+      resolveName,
+      override(pair: HttpRequestHeader, enabled: boolean, id: string) {
+        // Read through the pending patch, including edits still being debounced.
+        return patchModelById(model.model, model.id, (current) => {
+          const local = localHeaders(current);
+          const name = resolveName(pair.name);
+          const claimed = claims(local);
+          if (!name || claimed.has(null) || claimed.has(name)) return current;
+          const headers = [...local, { name: pair.name, value: "", enabled, id }];
+          return current.model === "grpc_request"
+            ? { ...current, metadata: headers }
+            : { ...current, headers };
+        });
+      },
+    };
+  }, [ancestors, model, resolve]);
 }

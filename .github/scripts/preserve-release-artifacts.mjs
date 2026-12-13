@@ -22,13 +22,10 @@ function snapshot(directory) {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const source = join(directory, entry.name);
     // Only descend through the bundler's immediate output folders. This excludes
-    // .app trees and the extracted CEF deb contents (which contain executables).
+    // .app trees (which contain executables).
     if (entry.isDirectory() && directory === bundle) {
       snapshot(source);
-    } else if (
-      entry.isFile() &&
-      (extensions.test(entry.name) || /^yaak-cef_.*_linux_.*\.tar\.gz$/.test(entry.name))
-    ) {
+    } else if (entry.isFile() && extensions.test(entry.name)) {
       // Match tauri-action's default macOS updater asset naming exactly.
       const arch = env.RELEASE_ARCH === "arm64" ? "aarch64" : "x64";
       const assetName = entry.name.replace(/\.app\.tar\.gz(\.sig)?$/, `_${arch}.app.tar.gz$1`);
@@ -65,7 +62,6 @@ if (existsSync(destination)) {
         workflowSha: env.GITHUB_WORKFLOW_SHA,
         tauriAction: "tauri-apps/tauri-action@v0",
         platform: env.RELEASE_PLATFORM,
-        runtime: env.RELEASE_RUNTIME,
         arch: env.RELEASE_ARCH,
         target: env.RELEASE_TARGET,
         args: env.RELEASE_ARGS,

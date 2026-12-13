@@ -1,4 +1,3 @@
-use super::merge_headers;
 use crate::blob_manager::BlobManager;
 use crate::client_db::{ClientDb, WriteDb};
 use crate::error::Result;
@@ -35,10 +34,6 @@ impl<'a> ClientDb<'a> {
             workspace.authentication.clone(),
             workspace.id.clone(),
         )
-    }
-
-    pub fn resolve_headers_for_workspace(&self, workspace: &Workspace) -> Vec<HttpRequestHeader> {
-        merge_headers(default_headers(), workspace.headers.clone())
     }
 
     pub fn resolve_settings_for_workspace(

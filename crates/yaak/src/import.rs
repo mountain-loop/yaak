@@ -1602,6 +1602,12 @@ enum KeyStatus<'a> {
 fn comparable(value: Value) -> Value {
     let mut value = strip_ids(value);
     if let Some(object) = value.as_object_mut() {
+        // Keep existing folder hashes stable when a pre-migration import had no query rows.
+        if object.get("model").and_then(Value::as_str) == Some("folder")
+            && object.get("urlParameters").and_then(Value::as_array).is_some_and(Vec::is_empty)
+        {
+            object.remove("urlParameters");
+        }
         // Folder environment names are derived by upsert_environment, not source content.
         if object.get("model").and_then(Value::as_str) == Some("environment")
             && object.get("parentModel").and_then(Value::as_str) == Some("folder")
@@ -1675,7 +1681,7 @@ fn content_hash(value: Value, keep_order: bool) -> String {
 
 fn hash_comparable(value: &Value) -> String {
     let canonical = serde_json::to_string(&sorted_keys(value.clone())).unwrap_or_default();
-    format!("{}{:x}", content_hash_version(value), Sha256::digest(canonical.as_bytes()))
+    format!("{}{}", content_hash_version(value), hex::encode(Sha256::digest(canonical.as_bytes())))
 }
 
 /// The fields two comparable forms disagree on, so a preview row can explain itself.
@@ -1897,6 +1903,9 @@ fn workspace_fields_not_imported(source: &Workspace, destination: &Workspace) ->
     if source.headers != destination.headers {
         fields.push("default headers");
     }
+    if source.url_parameters != destination.url_parameters {
+        fields.push("default query parameters");
+    }
     if source.encryption_key_challenge != destination.encryption_key_challenge {
         fields.push("encryption configuration");
     }
@@ -2086,6 +2095,15 @@ mod tests {
     use serde_json::json;
     use yaak_models::models::{EnvironmentVariable, HttpRequestHeader};
 
+    #[test]
+    fn empty_folder_parameters_keep_pre_migration_import_hashes() {
+        let old = json!({"model": "folder", "name": "Catalog"});
+        let empty = json!({"model": "folder", "name": "Catalog", "urlParameters": []});
+        let new = json!({"model": "folder", "name": "Catalog", "urlParameters": [{"name": "tag"}]});
+        assert_eq!(content_hash(old.clone(), false), content_hash(empty, false));
+        assert_ne!(content_hash(old, false), content_hash(new, false));
+    }
+
     fn destination_workspace() -> Workspace {
         Workspace {
             id: "wk_destination".to_string(),
@@ -2102,6 +2120,10 @@ mod tests {
             setting_validate_certificates: false,
             setting_follow_redirects: false,
             setting_request_timeout: 1234,
+            url_parameters: vec![yaak_models::models::HttpUrlParameter {
+                name: "client".into(),
+                ..Default::default()
+            }],
             ..Default::default()
         }
     }
@@ -2479,6 +2501,7 @@ mod tests {
                 && warning.detail.starts_with("Imported ·")
                 && warning.detail.contains("authentication")
                 && warning.detail.contains("default headers")
+                && warning.detail.contains("default query parameters")
         }));
         assert!(plan.warnings.iter().any(|warning| {
             warning.title == "Base environment kept separate"
@@ -3806,7 +3829,7 @@ mod tests {
                 let mut value = comparable(serde_json::to_value(environment).unwrap());
                 value["name"] = json!(environment.name);
                 let canonical = serde_json::to_string(&sorted_keys(value)).unwrap();
-                let hash = format!("v1:{:x}", Sha256::digest(canonical.as_bytes()));
+                let hash = format!("v1:{}", hex::encode(Sha256::digest(canonical.as_bytes())));
                 let row = source_rows(&query_manager, workspace_id)
                     .into_iter()
                     .find(|r| r.model_id.as_deref() == Some(environment.id.as_str()))

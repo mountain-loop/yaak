@@ -15,6 +15,18 @@ use yaak_tls::{ClientCertificateConfig, get_tls_config};
 // Enabling ALPN breaks websocket requests
 const WITH_ALPN: bool = false;
 
+pub fn request_headers(headers: &[yaak_models::models::HttpRequestHeader]) -> Result<HeaderMap> {
+    let mut result = HeaderMap::new();
+    for h in headers.iter().filter(|h| h.enabled && !h.name.is_empty()) {
+        let name = http::HeaderName::try_from(&h.name)
+            .map_err(|e| crate::error::Error::GenericError(e.to_string()))?;
+        let value = HeaderValue::try_from(&h.value)
+            .map_err(|e| crate::error::Error::GenericError(e.to_string()))?;
+        result.append(name, value);
+    }
+    Ok(result)
+}
+
 pub async fn ws_connect(
     url: &str,
     headers: HeaderMap<HeaderValue>,
@@ -26,12 +38,7 @@ pub async fn ws_connect(
     let tls_config = get_tls_config(validate_certificates, WITH_ALPN, client_cert.clone())?;
 
     let mut req = url.into_client_request()?;
-    let req_headers = req.headers_mut();
-    for (name, value) in headers {
-        if let Some(name) = name {
-            req_headers.insert(name, value);
-        }
-    }
+    req.headers_mut().extend(headers);
 
     let (stream, response) = connect_async_tls_with_config(
         req,

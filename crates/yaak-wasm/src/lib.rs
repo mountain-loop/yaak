@@ -541,31 +541,37 @@ pub async fn prepare_http_send(payload: JsValue) -> Result<JsValue> {
     let req: PrepareHttpSendReq = from_js(payload)?;
 
     // Everything from the database first, then release the host borrow before rendering.
-    let (request, environment_chain, settings, cookie_jar) = with_host(|host| {
-        let db = host.queries.connect();
-        let request = db.get_http_request(&req.request_id).map_err(js_error)?;
-        let environment_chain = db
-            .resolve_environments(
-                &request.workspace_id,
-                request.folder_id.as_deref(),
-                req.environment_id.as_deref(),
-            )
-            .map_err(js_error)?;
-        let (authentication_type, authentication, _auth_context_id) =
-            db.resolve_auth_for_http_request(&request).map_err(js_error)?;
-        let headers = db.resolve_headers_for_http_request(&request).map_err(js_error)?;
-        let settings = db.resolve_settings_for_http_request(&request).map_err(js_error)?;
-        let cookie_jar = match req.cookie_jar_id.as_deref() {
-            Some(id) => Some(db.get_cookie_jar(id).map_err(js_error)?),
-            None => None,
-        };
-        let request = HttpRequest { authentication_type, authentication, headers, ..request };
-        Ok((request, environment_chain, settings, cookie_jar))
-    })?;
+    let (request, environment_chain, headers, inherited, settings, cookie_jar) =
+        with_host(|host| {
+            let db = host.queries.connect();
+            let request = db.get_http_request(&req.request_id).map_err(js_error)?;
+            let environment_chain = db
+                .resolve_environments(
+                    &request.workspace_id,
+                    request.folder_id.as_deref(),
+                    req.environment_id.as_deref(),
+                )
+                .map_err(js_error)?;
+            let (authentication_type, authentication, _auth_context_id) =
+                db.resolve_auth_for_http_request(&request).map_err(js_error)?;
+            let headers = db
+                .inherited_headers(&request.workspace_id, request.folder_id.as_deref())
+                .map_err(js_error)?;
+            let settings = db.resolve_settings_for_http_request(&request).map_err(js_error)?;
+            let cookie_jar = match req.cookie_jar_id.as_deref() {
+                Some(id) => Some(db.get_cookie_jar(id).map_err(js_error)?),
+                None => None,
+            };
+            let request = HttpRequest { authentication_type, authentication, ..request };
+            let inherited = db.inherited_http_query_parameters(&request).map_err(js_error)?;
+            Ok((request, environment_chain, headers, inherited, settings, cookie_jar))
+        })?;
 
     let rendered = render_http_request(
         &request,
         environment_chain,
+        headers,
+        inherited,
         &NoPluginsCallback,
         &RenderOptions::throw(),
     )

@@ -330,11 +330,13 @@ async fn start_integrated_update<R: Runtime>(
     let ack_wait = Duration::from_secs(3);
     let reply_id = generate_reply_id();
 
-    // 1) Start listening BEFORE emitting to avoid missing a fast reply
+    // 1) Start listening BEFORE emitting to avoid missing a fast reply. On the app, not the
+    // window: Tauri drops a window's listeners when it closes, and the prompt may still be
+    // answered from another window showing it again (the frontend replies to every window).
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<UpdateResponse>();
-    let w_for_listener = window.clone();
+    let app_handle = window.app_handle().clone();
 
-    let event_id = w_for_listener.listen(reply_id.clone(), move |ev| {
+    let event_id = app_handle.listen(reply_id.clone(), move |ev| {
         match serde_json::from_str::<UpdateResponse>(ev.payload()) {
             Ok(UpdateResponse::Ack) => {
                 let _ = tx.send(UpdateResponse::Ack);
@@ -349,16 +351,16 @@ async fn start_integrated_update<R: Runtime>(
     });
 
     // Make sure we always unlisten
-    struct Unlisten<'a, R: Runtime> {
-        win: &'a WebviewWindow<R>,
+    struct Unlisten<R: Runtime> {
+        app: tauri::AppHandle<R>,
         id: tauri::EventId,
     }
-    impl<'a, R: Runtime> Drop for Unlisten<'a, R> {
+    impl<R: Runtime> Drop for Unlisten<R> {
         fn drop(&mut self) {
-            self.win.unlisten(self.id);
+            self.app.unlisten(self.id);
         }
     }
-    let _guard = Unlisten { win: window, id: event_id };
+    let _guard = Unlisten { app: app_handle, id: event_id };
 
     // 2) Emit the event now that listener is in place
     let info = UpdateInfo {

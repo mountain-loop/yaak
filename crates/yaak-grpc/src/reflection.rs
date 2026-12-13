@@ -9,7 +9,7 @@ use log::{debug, info, warn};
 use prost::Message;
 use prost_reflect::{DescriptorPool, DynamicMessage, MethodDescriptor, ReflectMessage, Value};
 use prost_types::{FileDescriptorProto, FileDescriptorSet};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::env::temp_dir;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
@@ -116,7 +116,7 @@ pub async fn fill_pool_from_files(
 
 pub async fn fill_pool_from_reflection(
     uri: &Uri,
-    metadata: &BTreeMap<String, String>,
+    metadata: &[(String, String)],
     validate_certificates: bool,
     client_cert: Option<ClientCertificateConfig>,
     max_message_size: usize,
@@ -141,7 +141,7 @@ pub async fn fill_pool_from_reflection(
 
 async fn list_services(
     client: &mut AutoReflectionClient,
-    metadata: &BTreeMap<String, String>,
+    metadata: &[(String, String)],
 ) -> Result<Vec<String>> {
     let response =
         client.send_reflection_request(MessageRequest::ListServices("".into()), metadata).await?;
@@ -158,7 +158,7 @@ async fn file_descriptor_set_from_service_name(
     service_name: &str,
     pool: &mut DescriptorPool,
     client: &mut AutoReflectionClient,
-    metadata: &BTreeMap<String, String>,
+    metadata: &[(String, String)],
 ) {
     let response = match client
         .send_reflection_request(
@@ -192,7 +192,7 @@ pub(crate) async fn reflect_types_for_message(
     pool: Arc<RwLock<DescriptorPool>>,
     uri: &Uri,
     json: &str,
-    metadata: &BTreeMap<String, String>,
+    metadata: &[(String, String)],
     client_cert: Option<ClientCertificateConfig>,
     max_message_size: usize,
 ) -> Result<()> {
@@ -240,7 +240,7 @@ pub(crate) async fn reflect_types_for_dynamic_message(
     pool: Arc<RwLock<DescriptorPool>>,
     uri: &Uri,
     message: &DynamicMessage,
-    metadata: &BTreeMap<String, String>,
+    metadata: &[(String, String)],
     client_cert: Option<ClientCertificateConfig>,
     max_message_size: usize,
 ) -> Result<()> {
@@ -319,7 +319,7 @@ pub(crate) async fn add_file_descriptors_to_pool(
     fds: Vec<Vec<u8>>,
     pool: &mut DescriptorPool,
     client: &mut AutoReflectionClient,
-    metadata: &BTreeMap<String, String>,
+    metadata: &[(String, String)],
 ) {
     let mut topo_sort = topology::SimpleTopoSort::new();
     let mut fd_mapping = std::collections::HashMap::with_capacity(fds.len());
@@ -349,7 +349,7 @@ async fn file_descriptor_set_by_filename(
     filename: &str,
     pool: &mut DescriptorPool,
     client: &mut AutoReflectionClient,
-    metadata: &BTreeMap<String, String>,
+    metadata: &[(String, String)],
 ) {
     // We already fetched this file
     if let Some(_) = pool.get_file_by_name(filename) {

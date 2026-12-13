@@ -16,7 +16,7 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 tauri = { workspace = true }
 tauri-plugin-dialog = { workspace = true }
-tauri-plugin-updater = "2.10.1"
+tauri-plugin-updater = "2.14.1"
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["sync", "time", "macros"] }
 ts-rs = { workspace = true }

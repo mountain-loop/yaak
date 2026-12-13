@@ -14,6 +14,18 @@ pub struct TestHttpServer {
 
 impl TestHttpServer {
     pub fn spawn_ok(body: &'static str) -> Self {
+        Self::spawn(move |_| body.as_bytes())
+    }
+
+    pub fn echo_headers() -> Self {
+        Self::spawn(|request| request)
+    }
+
+    pub fn echo_request_line() -> Self {
+        Self::spawn(|request| request.split(|b| *b == b'\r').next().unwrap())
+    }
+
+    fn spawn(body: impl Fn(&[u8]) -> &[u8] + Send + 'static) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("Failed to bind test HTTP server");
         let addr = listener.local_addr().expect("Failed to get local addr");
         let url = format!("http://{addr}/test");
@@ -21,7 +33,6 @@ impl TestHttpServer {
 
         let shutdown = Arc::new(AtomicBool::new(false));
         let shutdown_signal = Arc::clone(&shutdown);
-        let body_bytes = body.as_bytes().to_vec();
 
         let handle = thread::spawn(move || {
             while !shutdown_signal.load(Ordering::Relaxed) {
@@ -57,12 +68,13 @@ impl TestHttpServer {
                             continue;
                         }
 
+                        let body_bytes = body(&request);
                         let response = format!(
                             "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                             body_bytes.len()
                         );
                         let _ = stream.write_all(response.as_bytes());
-                        let _ = stream.write_all(&body_bytes);
+                        let _ = stream.write_all(body_bytes);
                         let _ = stream.flush();
                     }
                     Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {

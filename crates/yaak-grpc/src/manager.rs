@@ -94,7 +94,7 @@ impl GrpcConnection {
         service: &str,
         method: &str,
         message: &str,
-        metadata: &BTreeMap<String, String>,
+        metadata: &[(String, String)],
         client_cert: Option<ClientCertificateConfig>,
     ) -> Result<Response<DynamicMessage>> {
         if self.use_reflection {
@@ -130,7 +130,7 @@ impl GrpcConnection {
     pub async fn serialize_message(
         &self,
         message: &DynamicMessage,
-        metadata: &BTreeMap<String, String>,
+        metadata: &[(String, String)],
         client_cert: Option<ClientCertificateConfig>,
     ) -> Result<String> {
         let message = if self.use_reflection {
@@ -165,7 +165,7 @@ impl GrpcConnection {
         service: &str,
         method: &str,
         stream: ReceiverStream<String>,
-        metadata: &BTreeMap<String, String>,
+        metadata: &[(String, String)],
         client_cert: Option<ClientCertificateConfig>,
         on_message: F,
     ) -> Result<Response<Streaming<DynamicMessage>>>
@@ -177,7 +177,7 @@ impl GrpcConnection {
             let input_message = method.input();
             let pool = self.pool.clone();
             let uri = self.uri.clone();
-            let md = metadata.clone();
+            let md = metadata.to_vec();
             let use_reflection = self.use_reflection.clone();
             let client_cert = client_cert.clone();
             let max_message_size = self.max_message_size;
@@ -239,7 +239,7 @@ impl GrpcConnection {
         service: &str,
         method: &str,
         stream: ReceiverStream<String>,
-        metadata: &BTreeMap<String, String>,
+        metadata: &[(String, String)],
         client_cert: Option<ClientCertificateConfig>,
         on_message: F,
     ) -> Result<Response<DynamicMessage>>
@@ -251,7 +251,7 @@ impl GrpcConnection {
             let input_message = method.input();
             let pool = self.pool.clone();
             let uri = self.uri.clone();
-            let md = metadata.clone();
+            let md = metadata.to_vec();
             let use_reflection = self.use_reflection.clone();
             let client_cert = client_cert.clone();
             let max_message_size = self.max_message_size;
@@ -316,7 +316,7 @@ impl GrpcConnection {
         service: &str,
         method: &str,
         message: &str,
-        metadata: &BTreeMap<String, String>,
+        metadata: &[(String, String)],
     ) -> Result<Response<Streaming<DynamicMessage>>> {
         let method = &self.method(&service, &method).await?;
         let input_message = method.input();
@@ -387,7 +387,7 @@ impl GrpcHandle {
         id: &str,
         uri: &str,
         proto_files: &Vec<PathBuf>,
-        metadata: &BTreeMap<String, String>,
+        metadata: &[(String, String)],
         validate_certificates: bool,
         client_cert: Option<ClientCertificateConfig>,
         request_message_size: i32,
@@ -423,7 +423,7 @@ impl GrpcHandle {
         id: &str,
         uri: &str,
         proto_files: &Vec<PathBuf>,
-        metadata: &BTreeMap<String, String>,
+        metadata: &[(String, String)],
         validate_certificates: bool,
         client_cert: Option<ClientCertificateConfig>,
         request_message_size: i32,
@@ -477,7 +477,7 @@ impl GrpcHandle {
         id: &str,
         uri: &str,
         proto_files: &Vec<PathBuf>,
-        metadata: &BTreeMap<String, String>,
+        metadata: &[(String, String)],
         validate_certificates: bool,
         client_cert: Option<ClientCertificateConfig>,
         request_message_size: i32,
@@ -516,13 +516,12 @@ impl GrpcHandle {
     }
 }
 
-pub(crate) fn decorate_req<T>(
-    metadata: &BTreeMap<String, String>,
-    req: &mut Request<T>,
-) -> Result<()> {
+pub(crate) fn decorate_req<T>(metadata: &[(String, String)], req: &mut Request<T>) -> Result<()> {
     for (k, v) in metadata {
-        req.metadata_mut()
-            .insert(MetadataKey::from_str(k.as_str())?, MetadataValue::from_str(v.as_str())?);
+        req.metadata_mut().append(
+            MetadataKey::from_str(&k.to_ascii_lowercase())?,
+            MetadataValue::from_str(v.as_str())?,
+        );
     }
     Ok(())
 }

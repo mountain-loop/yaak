@@ -5,6 +5,7 @@
 
 use log::debug;
 use std::cmp::Reverse;
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use url::Url;
@@ -108,6 +109,11 @@ impl CookieStore {
             return false;
         }
 
+        // Secure cookies are only sent over https (loopback hosts count as secure contexts)
+        if cookie.secure && url.scheme() != "https" && !is_localhost(&url_host) {
+            return false;
+        }
+
         // Check path
         let url_path = url.path();
 
@@ -179,6 +185,13 @@ fn parse_set_cookie(header_value: &str, request_url: &Url) -> Option<Cookie> {
             return None;
         }
 
+        // Reject cookies whose Domain doesn't cover the request host (RFC 6265 Section 5.3, step 6)
+        let request_host = request_url.host_str().unwrap_or("").to_lowercase();
+        if !host_domain_matches(&request_host, &domain) {
+            debug!("Rejecting cookie with Domain={} for host {}", domain, request_host);
+            return None;
+        }
+
         CookieDomain::Suffix(domain)
     } else {
         // No domain attribute - host-only cookie
@@ -227,6 +240,14 @@ fn parse_set_cookie(header_value: &str, request_url: &Url) -> Option<Cookie> {
         http_only: parsed.http_only().unwrap_or(false),
         same_site,
     })
+}
+
+/// Check if a request host is covered by a cookie Domain attribute (exact or subdomain match)
+fn host_domain_matches(host: &str, domain: &str) -> bool {
+    // IP addresses have no parent domains, so they only match exactly (RFC 6265 Section 5.1.3)
+    host == domain
+        || (host.parse::<IpAddr>().is_err()
+            && host.strip_suffix(domain).is_some_and(|prefix| prefix.ends_with('.')))
 }
 
 /// Get the default cookie path from a request path (RFC 6265 Section 5.1.4)
@@ -377,6 +398,25 @@ mod tests {
         // Should now have the cookie
         let header = store.get_cookie_header(&url);
         assert_eq!(header, Some("session=abc123".to_string()));
+    }
+
+    #[test]
+    fn test_secure_cookie_not_sent_over_http() {
+        let store = CookieStore::new();
+        let https_url = Url::parse("https://example.com/").unwrap();
+        store.store_cookies_from_response(&https_url, &["token=abc; Secure".to_string()]);
+
+        // Sent over https
+        assert_eq!(store.get_cookie_header(&https_url), Some("token=abc".to_string()));
+
+        // Never sent over plain http
+        let http_url = Url::parse("http://example.com/").unwrap();
+        assert!(store.get_cookie_header(&http_url).is_none());
+
+        // Loopback hosts are treated as a secure context
+        let local_url = Url::parse("http://localhost:3000/").unwrap();
+        store.store_cookies_from_response(&local_url, &["local=1; Secure".to_string()]);
+        assert_eq!(store.get_cookie_header(&local_url), Some("local=1".to_string()));
     }
 
     #[test]
@@ -579,6 +619,39 @@ mod tests {
         // Should be rejected - no cookies stored
         assert_eq!(store.get_all_cookies().len(), 0);
         assert!(store.get_cookie_header(&url).is_none());
+    }
+
+    #[test]
+    fn test_reject_cookie_domain_not_covering_host() {
+        let store = CookieStore::new();
+        let url = Url::parse("https://example.com/").unwrap();
+
+        // Domain=other.com does not cover example.com, so the cookie must be rejected
+        store.store_cookies_from_response(&url, &["bad=cookie; Domain=other.com".to_string()]);
+        // Sibling-suffix lookalike must also be rejected
+        store.store_cookies_from_response(&url, &["bad2=cookie; Domain=ample.com".to_string()]);
+        assert_eq!(store.get_all_cookies().len(), 0);
+
+        // A parent domain of the request host is still accepted
+        let sub = Url::parse("https://api.example.com/").unwrap();
+        store.store_cookies_from_response(&sub, &["ok=1; Domain=example.com".to_string()]);
+        assert_eq!(store.get_all_cookies().len(), 1);
+    }
+
+    #[test]
+    fn test_ip_host_requires_exact_cookie_domain() {
+        let store = CookieStore::new();
+        let url = Url::parse("http://127.0.0.1/").unwrap();
+
+        // A dotted tail of an IP address is not a parent domain
+        store.store_cookies_from_response(&url, &["bad=cookie; Domain=0.0.1".to_string()]);
+        assert_eq!(store.get_all_cookies().len(), 0);
+
+        // The exact IP address is still accepted, and is not sent to another one
+        store.store_cookies_from_response(&url, &["ok=1; Domain=127.0.0.1".to_string()]);
+        assert_eq!(store.get_cookie_header(&url), Some("ok=1".to_string()));
+        let other = Url::parse("http://10.0.0.1/").unwrap();
+        assert!(store.get_cookie_header(&other).is_none());
     }
 
     #[test]

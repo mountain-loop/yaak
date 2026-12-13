@@ -18,6 +18,8 @@ import { useAuthTab } from "../hooks/useAuthTab";
 import { useCancelHttpResponse } from "../hooks/useCancelHttpResponse";
 import { useHeadersTab } from "../hooks/useHeadersTab";
 import { useInheritedHeaders } from "../hooks/useInheritedHeaders";
+import { useInheritedQueryParameters } from "../hooks/useInheritedQueryParameters";
+import { useModelAncestors } from "../hooks/useModelAncestors";
 import { usePinnedHttpResponse } from "../hooks/usePinnedHttpResponse";
 import { useRequestEditor, useRequestEditorEvent } from "../hooks/useRequestEditor";
 import { useRequestUpdateKey } from "../hooks/useRequestUpdateKey";
@@ -90,6 +92,8 @@ export function HttpRequestPane({ style, fullHeight, className, activeRequest }:
   const authTab = useAuthTab(TAB_AUTH, activeRequest);
   const headersTab = useHeadersTab(TAB_HEADERS, activeRequest);
   const inheritedHeaders = useInheritedHeaders(activeRequest);
+  const ancestors = useModelAncestors(activeRequest);
+  const inherited = useInheritedQueryParameters(activeRequest, ancestors);
   const numSettingsOverrides = countOverriddenSettings(activeRequest);
 
   // Listen for event to focus the params tab (e.g., when clicking a :param in the URL)
@@ -408,13 +412,15 @@ export function HttpRequestPane({ style, fullHeight, className, activeRequest }:
   const renderUrlParameters = useCallback(
     (pairs: EditablePair[]) => (
       <UrlParametersEditor
+        model={activeRequest}
+        inherited={inherited}
         stateKey={`params.${activeRequest.id}`}
         forceUpdateKey={forceUpdateKey + urlParametersKey}
         pairs={pairs}
         onChange={(urlParameters) => patchModelDebounced(activeRequest, { urlParameters })}
       />
     ),
-    [activeRequest, forceUpdateKey, urlParametersKey],
+    [activeRequest, forceUpdateKey, inherited, urlParametersKey],
   );
 
   return (
@@ -445,6 +451,7 @@ export function HttpRequestPane({ style, fullHeight, className, activeRequest }:
       onSendJsonCommentsChange={handleSendJsonCommentsChange}
       jsonNoticeStorageKey={activeRequest.workspaceId}
       urlParameterPairs={urlParameterPairs}
+      inheritedParameterCount={inherited.length}
       renderUrlParameters={renderUrlParameters}
       headersTabs={headersTab}
       inheritedHeaders={inheritedHeaders}
