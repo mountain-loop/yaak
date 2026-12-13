@@ -2,6 +2,7 @@ use crate::binary::new_binary_command;
 use crate::error::Error::GenericError;
 use crate::error::Result;
 use crate::repository::open_repo;
+use crate::reset::{ensure_no_merge, record_merge_conflict, recoverable_merge};
 use crate::util::{get_current_branch_name, get_default_remote_in_repo};
 use log::info;
 use serde::{Deserialize, Serialize};
@@ -31,7 +32,7 @@ fn has_uncommitted_changes(dir: &Path) -> Result<bool> {
 }
 
 pub async fn git_pull(dir: &Path) -> Result<PullResult> {
-    if has_uncommitted_changes(dir)? {
+    if recoverable_merge(&open_repo(dir)?, dir)? || has_uncommitted_changes(dir)? {
         return Ok(PullResult::UncommittedChanges);
     }
 
@@ -114,6 +115,7 @@ pub async fn git_pull(dir: &Path) -> Result<PullResult> {
 }
 
 pub async fn git_pull_force_reset(dir: &Path, remote: &str, branch: &str) -> Result<PullResult> {
+    ensure_no_merge(dir)?;
     // Step 1: fetch the remote
     let fetch_out = new_binary_command(dir)
         .await?
@@ -129,6 +131,7 @@ pub async fn git_pull_force_reset(dir: &Path, remote: &str, branch: &str) -> Res
     }
 
     // Step 2: reset --hard to remote/branch
+    ensure_no_merge(dir)?;
     let ref_name = format!("{}/{}", remote, branch);
     let reset_out = new_binary_command(dir)
         .await?
@@ -146,6 +149,7 @@ pub async fn git_pull_force_reset(dir: &Path, remote: &str, branch: &str) -> Res
 }
 
 pub async fn git_pull_merge(dir: &Path, remote: &str, branch: &str) -> Result<PullResult> {
+    ensure_no_merge(dir)?;
     let out = new_binary_command(dir)
         .await?
         .args(["pull", "--no-rebase", remote, branch])
@@ -161,7 +165,7 @@ pub async fn git_pull_merge(dir: &Path, remote: &str, branch: &str) -> Result<Pu
     info!("Pull merge status={} {combined}", out.status);
 
     if !out.status.success() {
-        if combined.to_lowercase().contains("conflict") {
+        if record_merge_conflict(dir, out.status)? || combined.to_lowercase().contains("conflict") {
             return Err(GenericError(
                 "Merge conflicts detected. Please resolve them manually.".to_string(),
             ));
