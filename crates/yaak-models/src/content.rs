@@ -73,6 +73,38 @@ pub fn strip_ids(value: Value) -> Value {
     }
 }
 
+/// Drop the model's own `id` and every row's `id`, and nothing else.
+///
+/// A row is an object in a list (a header, a query parameter, a form field, a
+/// gRPC metadata entry): the editor gives each one an `id` the first time it
+/// touches the request, which says nothing about its content. An `id` anywhere
+/// else is someone's data. An auth plugin can name an input `id`, and it lands
+/// in the request's `authentication` map like any other credential, so
+/// [`strip_ids`] dropping it lost that input from comparisons and restores.
+pub fn strip_row_ids(value: Value) -> Value {
+    match value {
+        Value::Object(object) => Value::Object(
+            object
+                .into_iter()
+                .filter(|(key, _)| key != "id")
+                .map(|(key, value)| (key, keep_ids_in_maps(value)))
+                .collect(),
+        ),
+        other => keep_ids_in_maps(other),
+    }
+}
+
+/// Below the top level: lists hold rows, whose `id` goes; maps keep theirs.
+fn keep_ids_in_maps(value: Value) -> Value {
+    match value {
+        Value::Object(object) => Value::Object(
+            object.into_iter().map(|(key, value)| (key, keep_ids_in_maps(value))).collect(),
+        ),
+        Value::Array(items) => Value::Array(items.into_iter().map(strip_row_ids).collect()),
+        other => other,
+    }
+}
+
 /// Prefix on every hash this module writes.
 ///
 /// A hash written by a version a build doesn't understand says nothing about
@@ -83,8 +115,14 @@ pub const CONTENT_HASH_VERSION: &str = "v1:";
 
 /// A stable hash of a document's content.
 pub fn content_hash(document: &Value) -> Result<String> {
+    content_hash_tagged(document, CONTENT_HASH_VERSION)
+}
+
+/// [`content_hash`] under a caller's own prefix, for a caller whose stripping
+/// rules changed and that has to tell its old hashes from its new ones.
+pub fn content_hash_tagged(document: &Value, tag: &str) -> Result<String> {
     let canonical = serde_json::to_string(&sorted_keys(document.clone()))?;
-    Ok(format!("{CONTENT_HASH_VERSION}{}", hex::encode(Sha256::digest(canonical.as_bytes()))))
+    Ok(format!("{tag}{}", hex::encode(Sha256::digest(canonical.as_bytes()))))
 }
 
 /// Whether a stored hash was written by an algorithm this build understands.
@@ -182,6 +220,25 @@ mod tests {
         assert_eq!(
             content_hash(&strip_ids(with_ids)).unwrap(),
             content_hash(&strip_ids(without)).unwrap(),
+        );
+    }
+
+    /// Row ids go wherever the rows are, nested lists included; an `id` in a map is data.
+    #[test]
+    fn strip_row_ids_drops_row_ids_and_keeps_map_ids() {
+        let stripped = strip_row_ids(json!({
+            "id": "rq_1",
+            "headers": [{"id": "h_1", "name": "Accept"}],
+            "body": {"form": [{"id": "f_1", "name": "a"}], "id": "body-id"},
+            "authentication": {"id": "client-42", "secret": "s"},
+        }));
+        assert_eq!(
+            stripped,
+            json!({
+                "headers": [{"name": "Accept"}],
+                "body": {"form": [{"name": "a"}], "id": "body-id"},
+                "authentication": {"id": "client-42", "secret": "s"},
+            })
         );
     }
 }

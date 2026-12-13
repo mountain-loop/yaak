@@ -8,7 +8,7 @@ use yaak_models::models::{
     RequestVersionComparison, Settings, WebsocketEvent, WorkspaceMeta,
 };
 use yaak_models::queries::workspaces::default_headers;
-use yaak_models::versions::version_document;
+use yaak_models::versions::document_like_version;
 use yaak_rpc_schema::*;
 
 pub async fn models_upsert<H: Host>(host: H, req: ModelsUpsertReq) -> Result<String> {
@@ -68,7 +68,10 @@ pub async fn models_request_version<H: Host>(
 ) -> Result<RequestVersionComparison> {
     let db = host.db();
     let version = db.get_model_version(&req.version_id)?;
-    let current_document = version_document(&db.get_any_request(&version.model_id)?.to_value()?)?;
+    let current_document = document_like_version(
+        &version.content_hash,
+        &db.get_any_request(&version.model_id)?.to_value()?,
+    )?;
     let differs = !db.request_matches_version(&version)?;
     Ok(RequestVersionComparison { version, current_document, differs })
 }
@@ -96,7 +99,10 @@ pub async fn models_request_return_point<H: Host>(
     let Some(version) = db.get_return_point(&req.request_id) else {
         return Ok(None);
     };
-    let current_document = version_document(&db.get_any_request(&version.model_id)?.to_value()?)?;
+    let current_document = document_like_version(
+        &version.content_hash,
+        &db.get_any_request(&version.model_id)?.to_value()?,
+    )?;
     let differs = !db.request_matches_version(&version)?;
     Ok(Some(RequestVersionComparison { version, current_document, differs }))
 }

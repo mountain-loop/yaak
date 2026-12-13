@@ -1,5 +1,4 @@
 use crate::client_db::{ClientDb, WriteDb};
-use crate::content::content_hash;
 use crate::error::{Error, Result};
 use crate::models::{
     GrpcRequest, HttpRequest, ModelVersion, ModelVersionIden, ModelVersionReason, UpsertModelInfo,
@@ -7,7 +6,9 @@ use crate::models::{
 };
 use crate::queries::any_request::AnyRequest;
 use crate::util::UpdateSource;
-use crate::versions::{apply_version_document, version_document};
+use crate::versions::{
+    apply_version_document, document_hash, is_legacy_version, matches_version, version_document,
+};
 use log::warn;
 use sea_query::{Expr, ExprTrait, Query, SqliteQueryBuilder};
 use sea_query_rusqlite::RusqliteBinder;
@@ -44,8 +45,7 @@ impl<'a> ClientDb<'a> {
     /// Whether a request's content has moved on from a given version.
     pub fn request_matches_version(&self, version: &ModelVersion) -> Result<bool> {
         let live = self.get_any_request(&version.model_id)?;
-        let hash = content_hash(&version_document(&live.to_value()?)?)?;
-        Ok(hash == version.content_hash)
+        matches_version(&version.content_hash, &live.to_value()?)
     }
 
     fn find_version_by_hash(&self, model_id: &str, content_hash: &str) -> Option<ModelVersion> {
@@ -77,7 +77,7 @@ impl<'a> WriteDb<'a> {
         reason: ModelVersionReason,
     ) -> Result<ModelVersion> {
         let document = version_document(&request.to_value()?)?;
-        let content_hash = content_hash(&document)?;
+        let content_hash = document_hash(&document)?;
 
         if let Some(existing) = self.find_version_by_hash(request.id(), &content_hash) {
             return Ok(existing);
@@ -262,8 +262,7 @@ impl<'a> WriteDb<'a> {
         let Some(return_point) = self.get_return_point(request_id) else {
             return Ok(());
         };
-        let live = content_hash(&version_document(&serde_json::to_value(request)?)?)?;
-        if live == return_point.content_hash {
+        if matches_version(&return_point.content_hash, request)? {
             self.clear_return_point(request_id)?;
         }
         Ok(())
@@ -301,7 +300,11 @@ impl<'a> WriteDb<'a> {
         live: &AnyRequest,
         version: &ModelVersion,
     ) -> Result<AnyRequest> {
-        let merged = apply_version_document(&live.to_value()?, &version.document);
+        let merged = apply_version_document(
+            &live.to_value()?,
+            &version.document,
+            is_legacy_version(&version.content_hash),
+        );
         Ok(match live {
             AnyRequest::HttpRequest(_) => {
                 AnyRequest::HttpRequest(serde_json::from_value::<HttpRequest>(merged)?)
@@ -462,6 +465,104 @@ mod tests {
 
             assert_eq!(snapshot(db, &request.id, ModelVersionReason::Idle).id, first.id);
             assert_eq!(db.list_model_versions(&request.id).unwrap().len(), 1);
+        });
+    }
+
+    /// A request authenticated by a plugin whose form has an input named `id`.
+    fn with_auth_id(db: &WriteDb, request: &HttpRequest, client_id: &str) -> HttpRequest {
+        db.upsert_http_request(
+            &HttpRequest {
+                authentication_type: Some("custom-plugin".to_string()),
+                authentication: [
+                    ("id".to_string(), serde_json::json!(client_id)),
+                    ("secret".to_string(), serde_json::json!("dummy-secret")),
+                ]
+                .into(),
+                ..db.get_http_request(&request.id).unwrap()
+            },
+            &source(),
+        )
+        .unwrap()
+    }
+
+    fn auth_id(db: &WriteDb, request_id: &str) -> Option<serde_json::Value> {
+        db.get_http_request(request_id).unwrap().authentication.get("id").cloned()
+    }
+
+    /// An `id` in the authentication map is a credential, not a row id: changing it
+    /// is an edit, and a version keeps it and puts it back.
+    #[test]
+    fn an_auth_input_named_id_is_versioned_and_restored() {
+        with_db(|db, _blobs| {
+            let (_workspace, request) = seed(db);
+            with_auth_id(db, &request, "client-a");
+            let a = snapshot(db, &request.id, ModelVersionReason::Send);
+            assert_eq!(a.document["authentication"]["id"], "client-a");
+
+            with_auth_id(db, &request, "client-b");
+            assert!(!db.request_matches_version(&a).unwrap(), "a new client id is a change");
+            let b = snapshot(db, &request.id, ModelVersionReason::Send);
+            assert_ne!(a.id, b.id);
+
+            db.load_request_version(&a.id, &source()).unwrap();
+            assert_eq!(auth_id(db, &request.id), Some(serde_json::json!("client-a")));
+            db.back_to_return_point(&request.id, &source()).unwrap();
+            assert_eq!(auth_id(db, &request.id), Some(serde_json::json!("client-b")));
+        });
+    }
+
+    /// Versions saved before `v2:` had every `id` stripped and keep their `v1:` hash.
+    /// They must still match an unchanged request (so old responses don't all say
+    /// their request changed), keep their response links, and not delete a credential
+    /// they never recorded when loaded.
+    #[test]
+    fn versions_saved_before_v2_still_match_and_restore_without_losing_ids() {
+        with_db(|db, blobs| {
+            let (workspace, request) = seed(db);
+            let request = with_auth_id(db, &request, "client-a");
+
+            // A version as the old code saved it
+            let old_document = crate::versions::document_like_version("v1:", &request).unwrap();
+            assert!(old_document["authentication"].get("id").is_none());
+            let legacy = db
+                .upsert_untracked(&ModelVersion {
+                    workspace_id: request.workspace_id.clone(),
+                    model_type: "http_request".to_string(),
+                    model_id: request.id.clone(),
+                    content_hash: crate::content::content_hash(&old_document).unwrap(),
+                    document: old_document,
+                    reason: ModelVersionReason::Send,
+                    ..Default::default()
+                })
+                .unwrap();
+            assert!(legacy.content_hash.starts_with("v1:"));
+            db.upsert_http_response(
+                &HttpResponse {
+                    request_id: request.id.clone(),
+                    workspace_id: workspace.id.clone(),
+                    version_id: Some(legacy.id.clone()),
+                    ..Default::default()
+                },
+                &source(),
+                blobs,
+            )
+            .unwrap();
+
+            // Unchanged request: still the same as its old version
+            assert!(db.request_matches_version(&legacy).unwrap());
+
+            // The next send saves the new format once; the old version and its link stay
+            let fresh = snapshot(db, &request.id, ModelVersionReason::Send);
+            assert!(fresh.content_hash.starts_with("v2:"));
+            assert_eq!(db.get_model_version(&legacy.id).unwrap().id, legacy.id);
+
+            // Loading the old version after an edit puts its content back without
+            // deleting the auth id it never recorded
+            set_url(db, &request, "https://example.com/edited");
+            with_auth_id(db, &request, "client-b");
+            db.load_request_version(&legacy.id, &source()).unwrap();
+            assert_eq!(live_url(db, &request.id), "https://example.com/one");
+            assert_eq!(auth_id(db, &request.id), Some(serde_json::json!("client-b")));
         });
     }
 

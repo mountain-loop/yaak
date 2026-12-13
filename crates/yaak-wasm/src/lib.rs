@@ -39,7 +39,7 @@ use yaak_models::queries::any_request::AnyRequest;
 use yaak_models::query_manager::QueryManager;
 use yaak_models::render::render_http_request;
 use yaak_models::util::{ModelPayload, UpdateSource};
-use yaak_models::versions::version_document;
+use yaak_models::versions::document_like_version;
 use yaak_templates::{RenderOptions, TemplateCallback};
 
 /// Names inside the VFS, not paths on any disk. Two files because the desktop
@@ -368,8 +368,11 @@ fn dispatch(
             let db = host.queries.connect();
             let version = db.get_model_version(&req.version_id).map_err(js_error)?;
             let request = db.get_any_request(&version.model_id).map_err(js_error)?;
-            let current_document =
-                version_document(&request.to_value().map_err(js_error)?).map_err(js_error)?;
+            let current_document = document_like_version(
+                &version.content_hash,
+                &request.to_value().map_err(js_error)?,
+            )
+            .map_err(js_error)?;
             let differs = !db.request_matches_version(&version).map_err(js_error)?;
             to_json(RequestVersionComparison { version, current_document, differs })
         }
@@ -403,8 +406,11 @@ fn dispatch(
                 None => None,
                 Some(version) => {
                     let request = db.get_any_request(&version.model_id).map_err(js_error)?;
-                    let current_document = version_document(&request.to_value().map_err(js_error)?)
-                        .map_err(js_error)?;
+                    let current_document = document_like_version(
+                        &version.content_hash,
+                        &request.to_value().map_err(js_error)?,
+                    )
+                    .map_err(js_error)?;
                     let differs = !db.request_matches_version(&version).map_err(js_error)?;
                     Some(RequestVersionComparison { version, current_document, differs })
                 }
