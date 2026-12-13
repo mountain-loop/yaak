@@ -21,6 +21,10 @@ export function useReturnPoint(requestId: string | null): RequestVersionComparis
   const { data } = useQuery({
     queryKey: queryKey(requestId),
     enabled: requestId != null,
+    // The app's default is not to refetch on mount, but the way back can change
+    // while no pane shows it (another window, the CLI), and an invalidation then
+    // only marks it stale. Coming back to the request must read it again.
+    refetchOnMount: true,
     queryFn: () =>
       rpc<RequestVersionComparison | null>("models_request_return_point", {
         requestId: requestId!,
