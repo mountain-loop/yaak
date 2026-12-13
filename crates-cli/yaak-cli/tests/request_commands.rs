@@ -7,7 +7,34 @@ use common::{
 };
 use predicates::str::contains;
 use tempfile::TempDir;
-use yaak_models::models::HttpResponseState;
+use yaak_models::models::{HttpRequest, HttpResponseState};
+use yaak_models::util::UpdateSource;
+
+#[test]
+fn request_update_advances_timestamp_and_reaches_app_reader() {
+    let dir = TempDir::new().unwrap();
+    seed_workspace(dir.path(), "wk_test");
+    let reader = query_manager(dir.path());
+    let before = HttpRequest {
+        id: "rq_cli".into(),
+        workspace_id: "wk_test".into(),
+        name: "Original".into(),
+        created_at: "2020-01-01T00:00:00".parse().unwrap(),
+        updated_at: "2020-02-01T00:00:00".parse().unwrap(),
+        ..Default::default()
+    };
+    reader.with_tx(|tx| tx.upsert_http_request(&before, &UpdateSource::Import)).unwrap();
+    assert_eq!(
+        reader.connect().get_http_request(&before.id).unwrap().updated_at,
+        before.updated_at
+    );
+
+    cli_cmd(dir.path())
+        .args(["request", "update", r#"{"id":"rq_cli","name":"Renamed"}"#])
+        .assert()
+        .success();
+    common::assert_request_edit(&reader, &before, "cli");
+}
 
 #[test]
 fn show_and_delete_yes_round_trip() {

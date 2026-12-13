@@ -257,7 +257,7 @@ fn delete(ctx: &CliContext, id: &str, yes: bool) -> CommandResult {
             println!("Aborted");
             return Ok(());
         }
-        let source = &UpdateSource::Sync;
+        let source = &UpdateSource::Cli;
         let count = ctx
             .query_manager()
             .with_tx(|tx| match &request {
@@ -288,7 +288,7 @@ fn delete(ctx: &CliContext, id: &str, yes: bool) -> CommandResult {
     let count = ctx
         .query_manager()
         .with_tx(|tx| {
-            let source = &UpdateSource::Sync;
+            let source = &UpdateSource::Cli;
             let grpc = tx.list_grpc_connections(&workspace_id)?.len();
             let websocket = tx.list_websocket_connections(&workspace_id)?.len();
             let http = tx.delete_all_http_responses_for_workspace(&workspace_id, source)?;

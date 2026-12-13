@@ -21,13 +21,20 @@ async fn mcp_serves_tools_over_stdio() {
         id: "rq_mcp".to_string(),
         workspace_id: "wk_test".to_string(),
         name: "MCP Send".to_string(),
+        created_at: "2020-01-01T00:00:00".parse().unwrap(),
+        updated_at: "2020-02-01T00:00:00".parse().unwrap(),
         method: "GET".to_string(),
         url: server.url.clone(),
         ..Default::default()
     };
-    query_manager(data_dir)
+    let reader = query_manager(data_dir);
+    reader
         .with_tx(|tx| tx.upsert_http_request(&request, &UpdateSource::Sync))
         .expect("Failed to seed request");
+    assert_eq!(
+        reader.connect().get_http_request(&request.id).unwrap().updated_at,
+        request.updated_at
+    );
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_yaak"))
         .arg("--data-dir")
@@ -62,6 +69,9 @@ async fn mcp_serves_tools_over_stdio() {
         call("list_workspaces", json!({})).await,
         json!([{ "id": "wk_test", "name": "Seed Workspace" }])
     );
+    call("update_http_request", json!({ "id": "rq_mcp", "name": "Renamed" })).await;
+    common::assert_request_edit(&reader, &request, "mcp");
+
     let response = call("send_http_request", json!({ "id": "rq_mcp" })).await;
     assert_eq!(response["status"], 200);
     assert_eq!(response["requestId"], "rq_mcp");

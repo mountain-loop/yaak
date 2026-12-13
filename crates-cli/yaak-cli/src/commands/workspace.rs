@@ -85,7 +85,7 @@ fn create(
 
         let created = ctx
             .query_manager()
-            .with_tx(|tx| tx.upsert_workspace(&workspace, &UpdateSource::Sync))
+            .with_tx(|tx| tx.upsert_workspace(&workspace, &UpdateSource::Cli))
             .map_err(|e| format!("Failed to create workspace: {e}"))?;
         println!("Created workspace: {}", created.id);
         return Ok(());
@@ -98,7 +98,7 @@ fn create(
     let workspace = Workspace { name, ..Default::default() };
     let created = ctx
         .query_manager()
-        .with_tx(|tx| tx.upsert_workspace(&workspace, &UpdateSource::Sync))
+        .with_tx(|tx| tx.upsert_workspace(&workspace, &UpdateSource::Cli))
         .map_err(|e| format!("Failed to create workspace: {e}"))?;
     println!("Created workspace: {}", created.id);
     Ok(())
@@ -116,7 +116,7 @@ fn update(ctx: &CliContext, json: Option<String>, json_input: Option<String>) ->
 
     let saved = ctx
         .query_manager()
-        .with_tx(|tx| tx.upsert_workspace(&updated, &UpdateSource::Sync))
+        .with_tx(|tx| tx.upsert_workspace(&updated, &UpdateSource::Cli))
         .map_err(|e| format!("Failed to update workspace: {e}"))?;
 
     println!("Updated workspace: {}", saved.id);
@@ -132,7 +132,7 @@ fn delete(ctx: &CliContext, workspace_id: &str, yes: bool) -> CommandResult {
     let deleted = ctx
         .query_manager()
         .with_tx(|tx| {
-            tx.delete_workspace_by_id(workspace_id, &UpdateSource::Sync, ctx.blob_manager())
+            tx.delete_workspace_by_id(workspace_id, &UpdateSource::Cli, ctx.blob_manager())
         })
         .map_err(|e| format!("Failed to delete workspace: {e}"))?;
     println!("Deleted workspace: {}", deleted.id);
