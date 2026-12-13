@@ -72,6 +72,7 @@ export {
 export { ConfirmLargeResponse, LARGE_BODY_BYTES } from "./components/http/ConfirmLargeResponse";
 export { FormMultipartEditor } from "./components/http/FormMultipartEditor";
 export { FormUrlencodedEditor } from "./components/http/FormUrlencodedEditor";
+export { InheritedPairRows } from "./components/http/InheritedPairRows";
 export { HeadersEditor } from "./components/http/HeadersEditor";
 export type { HttpRequestPaneViewProps } from "./components/http/HttpRequestPaneView";
 export {

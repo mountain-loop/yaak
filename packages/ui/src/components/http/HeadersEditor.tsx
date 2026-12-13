@@ -1,6 +1,5 @@
 import { generateId } from "@yaakapp-internal/lib/generateId";
 import { useEffect, useRef, useState } from "react";
-import { Button } from "../Button";
 import { acceptLanguages } from "../../lib/data/acceptLanguages";
 import { cacheControlDirectives } from "../../lib/data/cacheControl";
 import { charsets } from "../../lib/data/charsets";
@@ -11,13 +10,10 @@ import { headerNames } from "../../lib/data/headerNames";
 import { mimeTypes } from "../../lib/data/mimetypes";
 import { userAgents } from "../../lib/data/userAgents";
 import { validateHttpHeader } from "../../lib/validateHttpHeader";
-import { CountBadge } from "../CountBadge";
-import { DetailsBanner } from "../DetailsBanner";
 import type { GenericCompletion, GenericCompletionConfig, HostInputProps } from "../EditorHost";
-import { useEditorHost } from "../EditorHost";
 import type { Pair, PairEditorProps } from "../pairs/PairEditor";
 import { PairOrBulkEditor } from "../pairs/PairOrBulkEditor";
-import { HStack } from "../Stacks";
+import { InheritedPairRows } from "./InheritedPairRows";
 import type { HttpPairView } from "./types";
 
 export type HeadersEditorInherited = {
@@ -51,7 +47,6 @@ export function HeadersEditor({
   readOnly,
   forceUpdateKey,
 }: Props) {
-  const { useDetailsBannerStoredValue } = useEditorHost();
   const rows = inheritedHeaders?.rows ?? [];
   // Reset the form or bulk editor only after the new row reaches the model.
   const pending = useRef<string | null>(null);
@@ -84,61 +79,13 @@ export function HeadersEditor({
           : "@container w-full h-full"
       }
     >
-      {rows.length > 0 && (
-        <DetailsBanner
-          useStoredValue={useDetailsBannerStoredValue}
-          color="secondary"
-          className="text-sm max-h-64 overflow-y-auto"
-          defaultOpen
-          summary={
-            <HStack>
-              {inheritedHeadersLabel} <CountBadge count={rows.length} />
-            </HStack>
-          }
-        >
-          {rows.map(({ pair, source, action }, i) => {
-            const masked = headerType(pair) === "password" && pair.value !== "";
-            return (
-              <div
-                key={i}
-                className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2 py-1"
-              >
-                <div className="min-w-0">
-                  <div className="font-mono truncate" title={pair.name}>
-                    {pair.name}
-                  </div>
-                  <div className="text-xs text-text-subtle truncate" title={source.label}>
-                    {source.label}
-                  </div>
-                </div>
-                <span className="font-mono truncate" title={masked ? undefined : pair.value}>
-                  {masked ? "••••••••" : pair.value}
-                </span>
-                <div className="flex gap-1">
-                  {action === "dynamic" && (
-                    <span
-                      className="text-xs text-text-subtle"
-                      title="A name depends on a template that cannot be resolved safely in the editor."
-                    >
-                      Resolved at send time
-                    </span>
-                  )}
-                  {!readOnly && action === "override" && (
-                    <>
-                      <Button size="xs" variant="border" onClick={() => override(pair, true)}>
-                        Override
-                      </Button>
-                      <Button size="xs" variant="border" onClick={() => override(pair, false)}>
-                        Disable
-                      </Button>
-                    </>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </DetailsBanner>
-      )}
+      <InheritedPairRows
+        label={inheritedHeadersLabel}
+        rows={rows}
+        sourceLabel={({ source }) => source.label}
+        maskValue={(pair) => headerType(pair) === "password"}
+        onOverride={readOnly ? undefined : ({ pair }, enabled) => override(pair, enabled)}
+      />
       <PairOrBulkEditor
         forceUpdateKey={forceUpdateKey + overrideKey}
         nameAutocomplete={nameAutocomplete}

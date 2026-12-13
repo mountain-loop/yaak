@@ -2,13 +2,22 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { GrpcRequest, HttpRequest, HttpRequestHeader } from "@yaakapp-internal/models";
+import type {
+  GrpcRequest,
+  HttpRequest,
+  HttpRequestHeader,
+  WebsocketRequest,
+} from "@yaakapp-internal/models";
 import { EditorHostProvider, HeadersEditor } from "@yaakapp-internal/ui";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, test, vi } from "vite-plus/test";
 import { useInheritedHeaders } from "../hooks/useInheritedHeaders";
 
+// Focus traps need layout, which happy-dom doesn't provide.
+vi.mock("focus-trap-react", () => ({
+  FocusTrap: ({ children }: { children: React.ReactNode }) => children,
+}));
 vi.mock("@yaakapp-internal/platform", () => ({ platform: { osType: () => "macos" } }));
 const patch = vi.hoisted(() => vi.fn());
 vi.mock("@yaakapp-internal/models", () => ({ patchModelById: patch }));
@@ -58,7 +67,7 @@ vi.mock("../hooks/useModelAncestors", () => ({
   ],
 }));
 
-test.each(["http_request", "grpc_request"] as const)(
+test.each(["http_request", "grpc_request", "websocket_request"] as const)(
   "%s actions respect pending rows, environment changes and restoring inheritance",
   async (model) => {
     const host = document.createElement("div");
@@ -66,14 +75,16 @@ test.each(["http_request", "grpc_request"] as const)(
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const field = model === "grpc_request" ? "metadata" : "headers";
     const request = (pairs: HttpRequestHeader[]) =>
-      ({ model, id: "rq_test", [field]: pairs }) as unknown as HttpRequest | GrpcRequest;
-    function Editor({ pairs }: { pairs: HttpRequestHeader[] }) {
+      ({ model, id: "rq_test", [field]: pairs }) as unknown as
+        | HttpRequest
+        | GrpcRequest
+        | WebsocketRequest;
+    function Editor({ pairs, readOnly }: { pairs: HttpRequestHeader[]; readOnly: boolean }) {
       const inherited = useInheritedHeaders(request(pairs));
       return (
-        <EditorHostProvider
-          value={{ Input: ({ defaultValue }) => <input defaultValue={defaultValue ?? ""} /> }}
-        >
+        <EditorHostProvider value={{ Input: ({ defaultValue }) => <span>{defaultValue}</span> }}>
           <HeadersEditor
+            readOnly={readOnly}
             inheritedHeaders={inherited}
             headers={pairs}
             stateKey="headers"
@@ -83,23 +94,29 @@ test.each(["http_request", "grpc_request"] as const)(
         </EditorHostProvider>
       );
     }
-    const render = async (key: string, pairs: HttpRequestHeader[] = []) => {
+    const render = async (key: string, pairs: HttpRequestHeader[] = [], readOnly = false) => {
       environment.key = key;
-      await act(async () => root.render(<Editor pairs={pairs} />));
+      await act(async () => root.render(<Editor pairs={pairs} readOnly={readOnly} />));
     };
     try {
+      await render("X-TEAM", [], true);
+      expect(host.querySelector("details button")).toBeNull();
       await render("X-TEAM");
-      expect(host.textContent).toContain("Folder · Catalog");
+      expect(host.querySelector("summary")?.textContent).toContain("2");
+      expect(host.querySelector("details")?.textContent).not.toContain("Override");
       expect(host.textContent).toContain("synthetic-first");
       expect(host.textContent).toContain("synthetic-second");
       expect(host.textContent).not.toContain("workspace");
       expect(host.textContent).not.toContain("*/*");
       for (const action of ["Override", "Disable"]) {
-        const buttons = [...host.querySelectorAll("button")].filter(
-          (b) => b.textContent === action,
-        );
+        const buttons = host.querySelectorAll<HTMLButtonElement>("details button[aria-haspopup]");
         expect(buttons).toHaveLength(1);
+        expect(buttons[0]!.getAttribute("aria-label")).toContain("Folder · Catalog");
         await act(async () => buttons[0]!.click());
+        const menu = document.querySelector('[role="menu"]');
+        expect(menu?.textContent).toContain("Folder · Catalog");
+        const item = [...menu!.querySelectorAll("button")].find((b) => b.textContent === action);
+        await act(async () => item!.click());
         const [type, id, update] = patch.mock.lastCall!;
         expect([type, id]).toEqual([model, "rq_test"]);
         const pending = request([{ name: "X-Team", value: "pending", enabled: false }]);
@@ -123,19 +140,24 @@ test.each(["http_request", "grpc_request"] as const)(
         expect(host.textContent).toContain("synthetic-first");
       }
       await render("Authorization");
-      expect(host.textContent).toContain("Workspace · Shared");
+      expect(host.querySelector('[title*="Workspace · Shared"]')).toBeTruthy();
       expect(host.innerHTML).not.toContain("synthetic-first");
       expect(host.innerHTML).not.toContain("synthetic-second");
       expect(host.textContent).toContain("••••");
+      const masked = host.querySelector<HTMLButtonElement>('details button[aria-label*="Folder"]')!;
+      await act(async () => masked.click());
+      expect(document.querySelector('[role="menu"]')!.innerHTML).not.toContain("synthetic");
+      await act(async () => masked.click());
       await render("${[ prompt() ]}");
+      expect(host.innerHTML).not.toContain("synthetic");
       expect(host.textContent).toContain("Resolved at send time");
       for (const name of ["${[ alias ]}", "${[ key ]}"]) {
-        const row = host.querySelector(`[title="${name}"]`)?.parentElement?.parentElement;
+        const row = host.querySelector(`[role="group"][title*="${name}"]`);
         expect(row?.textContent).toContain("Resolved at send time");
         expect(row?.querySelector("button")).toBeNull();
       }
       await render("X-Team", [{ name: "${[ prompt() ]}", value: "pending" }]);
-      expect(host.textContent).not.toContain("Override");
+      expect(host.querySelector("details button[aria-haspopup]")).toBeNull();
     } finally {
       await act(async () => root.unmount());
       vi.unstubAllGlobals();
