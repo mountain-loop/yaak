@@ -15,6 +15,7 @@ pub mod cookies;
 pub mod error;
 pub mod example;
 pub mod export;
+pub mod headers;
 pub mod migrate;
 pub mod models;
 pub mod models_ops;

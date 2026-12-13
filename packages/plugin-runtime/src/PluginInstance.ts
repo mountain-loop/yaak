@@ -630,6 +630,14 @@ export class PluginInstance {
   }
 
   #newCtx(context: PluginContext): Context {
+    // A plugin can render, edit and send. Keep provenance through object
+    // spreads without serializing it as part of the request.
+    const rendered = Symbol("renderedHeaders");
+    type HeaderSnapshot = { scope: string; rows: Set<string> };
+    const scope = (request: Partial<HttpRequest>) =>
+      JSON.stringify([request.id, request.workspaceId, request.folderId]);
+    const rowKey = (row: HttpRequest["headers"][number]) => JSON.stringify([row.name, row.value]);
+
     /** Read a body the host has stored, a chunk at a time, following it if it is still arriving. */
     const storedBody = async (responseId: string) => {
       const bodyInfo = () =>
@@ -848,9 +856,16 @@ export class PluginInstance {
           return httpRequest;
         },
         send: async (args) => {
+          const request: Partial<HttpRequest> & { [rendered]?: HeaderSnapshot } = args.httpRequest;
+          const snapshot = request[rendered];
+          const headersRendered =
+            snapshot?.scope === scope(request)
+              ? request.headers?.map((row) => snapshot.rows.has(rowKey(row)))
+              : undefined;
           const payload = {
             type: "send_http_request_request",
             ...args,
+            ...(headersRendered ? { headersRendered } : {}),
           } as const;
           const { httpResponse, body } = await this.#sendForReply<SendHttpRequestResponse>(
             context,
@@ -893,6 +908,14 @@ export class PluginInstance {
             context,
             payload,
           );
+          if (httpRequest.id && httpRequest.headers) {
+            Object.assign(httpRequest, {
+              [rendered]: {
+                scope: scope(httpRequest),
+                rows: new Set(httpRequest.headers.map(rowKey)),
+              },
+            });
+          }
           return httpRequest;
         },
         list: async (args?: { folderId?: string }) => {

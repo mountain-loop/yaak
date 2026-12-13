@@ -17,6 +17,10 @@ impl TestHttpServer {
         Self::spawn(move |_| body.as_bytes())
     }
 
+    pub fn echo_headers() -> Self {
+        Self::spawn(|request| request)
+    }
+
     pub fn echo_request_line() -> Self {
         Self::spawn(|request| request.split(|b| *b == b'\r').next().unwrap())
     }

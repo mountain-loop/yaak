@@ -84,11 +84,25 @@ export function inheritedQueryParameters(
   resolveName: ResolveName = literal,
 ): InheritedParameter[] {
   const claimed = localNames(local, url, resolveName);
+  return inheritedRows(ancestors, (source) => source.urlParameters ?? [], claimed, resolveName);
+}
+
+export function inheritedRows<S, P extends { name: string; enabled?: boolean }>(
+  ancestors: S[],
+  pairs: (source: S) => P[],
+  claimed: Set<string | null>,
+  resolveName: ResolveName,
+) {
   const layers = ancestors.map((source) => {
     const names = new Set<string>();
     const seen = new Set<string>();
-    const rows: InheritedParameter[] = [];
-    for (const pair of source.urlParameters ?? []) {
+    const rows: {
+      pair: P;
+      source: S;
+      action: InheritedParameter["action"];
+      resolveName: ResolveName;
+    }[] = [];
+    for (const pair of pairs(source)) {
       const name = resolveName(pair.name);
       if (name === "" || (name != null && claimed.has(name))) continue;
       if (name != null) names.add(name);

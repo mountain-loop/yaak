@@ -4,9 +4,8 @@
 //! host, which has the model layer but no sockets, renders exactly what the
 //! desktop renders.
 
-use crate::models::{
-    Environment, EnvironmentVariable, GrpcRequest, HttpRequest, HttpRequestHeader,
-};
+use crate::headers::InheritedHeaders;
+use crate::models::{Environment, EnvironmentVariable, GrpcRequest, HttpRequest};
 use crate::path_placeholders::apply_path_placeholders;
 use crate::query_parameters::InheritedQueryParameters;
 use log::info;
@@ -18,6 +17,7 @@ use yaak_templates::{RenderOptions, TemplateCallback, parse_and_render, render_j
 pub async fn render_http_request<T: TemplateCallback>(
     request: &HttpRequest,
     environment_chain: Vec<Environment>,
+    inherited_headers: InheritedHeaders,
     inherited: InheritedQueryParameters,
     callback: &T,
     options: &RenderOptions,
@@ -28,19 +28,7 @@ pub async fn render_http_request<T: TemplateCallback>(
     let url_parameters =
         inherited.render(&url, &request.url_parameters, vars, callback, options).await?;
 
-    let mut headers = Vec::new();
-    for header in request.headers.clone() {
-        if !header.enabled {
-            continue;
-        }
-
-        headers.push(HttpRequestHeader {
-            enabled: header.enabled,
-            name: parse_and_render(header.name.as_str(), vars, callback, options).await?,
-            value: parse_and_render(header.value.as_str(), vars, callback, options).await?,
-            id: header.id,
-        })
-    }
+    let headers = inherited_headers.render(&request.headers, vars, callback, options).await?;
 
     let mut body = BTreeMap::new();
     for (key, value) in request.body.clone() {
@@ -101,23 +89,13 @@ pub async fn render_http_request<T: TemplateCallback>(
 pub async fn render_grpc_request<T: TemplateCallback>(
     r: &GrpcRequest,
     environment_chain: Vec<Environment>,
+    inherited_headers: InheritedHeaders,
     cb: &T,
     opt: &RenderOptions,
 ) -> yaak_templates::error::Result<GrpcRequest> {
     let vars = &make_vars_hashmap(environment_chain);
 
-    let mut metadata = Vec::new();
-    for p in r.metadata.clone() {
-        if !p.enabled {
-            continue;
-        }
-        metadata.push(HttpRequestHeader {
-            enabled: p.enabled,
-            name: parse_and_render(p.name.as_str(), vars, cb, opt).await?,
-            value: parse_and_render(p.value.as_str(), vars, cb, opt).await?,
-            id: p.id,
-        })
-    }
+    let metadata = inherited_headers.render(&r.metadata, vars, cb, opt).await?;
 
     let authentication = {
         let mut disabled = false;

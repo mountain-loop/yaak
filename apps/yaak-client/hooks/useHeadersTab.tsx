@@ -15,7 +15,7 @@ export function useHeadersTab<T extends string>(
     if (model == null) return [];
 
     const allHeaders = [
-      ...inheritedHeaders,
+      ...(inheritedHeaders?.rows.map((row) => row.pair) ?? []),
       ...(model.model === "grpc_request" ? model.metadata : model.headers),
     ];
     const numHeaders = allHeaders.filter((h) => h.name).length;

@@ -248,6 +248,7 @@ pub struct SendHttpRequestByIdParams<'a, T: TemplateCallback> {
 /// than something a new call site forgets.
 #[derive(Clone)]
 pub struct ResolvedHttpRequest {
+    headers: yaak_models::headers::InheritedHeaders,
     inherited: InheritedQueryParameters,
     request: HttpRequest,
     auth_context_id: String,
@@ -257,7 +258,12 @@ impl ResolvedHttpRequest {
     /// Declare a request already resolved, for callers with no database to resolve against. The
     /// caller owns the promise that inherited authentication and headers are applied.
     pub fn assume_resolved(request: HttpRequest, auth_context_id: String) -> Self {
-        Self { request, auth_context_id, inherited: Default::default() }
+        Self {
+            request,
+            auth_context_id,
+            headers: Default::default(),
+            inherited: Default::default(),
+        }
     }
 
     pub fn request(&self) -> &HttpRequest {
@@ -309,6 +315,7 @@ pub struct SendHttpRequestWithPluginsParams<'a> {
     pub request: HttpRequest,
     /// False for ad-hoc plugin traffic, such as OAuth token exchanges.
     pub inherit_query_parameters: bool,
+    pub headers_rendered: Option<Vec<bool>>,
     pub environment_id: Option<&'a str>,
     pub update_source: UpdateSource,
     pub cookie_jar_id: Option<String>,
@@ -446,14 +453,15 @@ pub fn resolve_inherited_request(
         .resolve_auth_for_http_request(request)
         .map_err(SendHttpRequestError::ResolveRequestInheritance)?;
     let headers = db
-        .resolve_headers_for_http_request(request)
+        .inherited_headers(&request.workspace_id, request.folder_id.as_deref())
         .map_err(SendHttpRequestError::ResolveRequestInheritance)?;
 
     Ok(ResolvedHttpRequest {
         inherited: db
             .inherited_query_parameters(&request.workspace_id, request.folder_id.as_deref())
             .map_err(SendHttpRequestError::ResolveRequestInheritance)?,
-        request: HttpRequest { authentication_type, authentication, headers, ..request.clone() },
+        headers,
+        request: HttpRequest { authentication_type, authentication, ..request.clone() },
         auth_context_id,
     })
 }
@@ -472,6 +480,7 @@ pub async fn send_http_request_by_id_with_plugins(
         blob_manager: params.blob_manager,
         request,
         inherit_query_parameters: true,
+        headers_rendered: None,
         environment_id: params.environment_id,
         update_source: params.update_source,
         cookie_jar_id: params.cookie_jar_id,
@@ -501,6 +510,10 @@ pub async fn send_http_request_with_plugins(
 
     if !params.inherit_query_parameters {
         inputs.request.inherited = Default::default();
+    }
+
+    if let Some(rows) = params.headers_rendered {
+        inputs.request.headers = yaak_models::headers::InheritedHeaders::Rendered(rows);
     }
 
     let template_callback = PluginTemplateCallback::new(
@@ -589,7 +602,7 @@ pub async fn send_http_request<T: TemplateCallback>(
     params: SendHttpRequestParams<'_, T>,
 ) -> Result<SendHttpRequestResult> {
     let HttpSendInputs { request, environment_chain, runtime_config, cookie_store } = params.inputs;
-    let ResolvedHttpRequest { request, auth_context_id, inherited } = request;
+    let ResolvedHttpRequest { request, auth_context_id, headers, inherited } = request;
     let storage = params.storage;
     let send_options = runtime_config.send_options();
     let resolved_settings = &runtime_config.settings;
@@ -602,6 +615,7 @@ pub async fn send_http_request<T: TemplateCallback>(
     let rendered_request = render_http_request(
         &request,
         environment_chain,
+        headers,
         inherited,
         params.template_callback,
         &RenderOptions::throw(),

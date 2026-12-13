@@ -291,9 +291,7 @@ async fn reflect_uncached(
     // Timed out inside the task, so a server that stalls leaves nothing running.
     let timeout_error = format!("{authority} did not answer reflection in time");
     let reflected = tokio::spawn(async move {
-        let metadata = Default::default();
-        let reflecting =
-            yaak_grpc::fill_pool_from_reflection(&uri, &metadata, true, None, 64 << 20);
+        let reflecting = yaak_grpc::fill_pool_from_reflection(&uri, &[], true, None, 64 << 20);
         match tokio::time::timeout(REFLECTION_TIMEOUT, reflecting).await {
             Ok(reflected) => reflected.map_err(|e| e.to_string()),
             Err(_) => Err(timeout_error),

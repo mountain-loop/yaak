@@ -45,7 +45,7 @@ vi.mock("@yaakapp-internal/ui", () => ({
 }));
 vi.mock("../hooks/useAuthTab", () => ({ useAuthTab: () => [] }));
 vi.mock("../hooks/useHeadersTab", () => ({ useHeadersTab: () => [] }));
-vi.mock("../hooks/useInheritedHeaders", () => ({ useInheritedHeaders: () => [] }));
+vi.mock("../hooks/useInheritedHeaders", () => ({ useInheritedHeaders: () => undefined }));
 vi.mock("../lib/deleteModelWithConfirm", () => ({
   deleteModelWithConfirm: mocks.deleteModelWithConfirm,
 }));

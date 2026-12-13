@@ -255,6 +255,7 @@ async fn build_plugin_reply(
                     query_manager: &host_context.query_manager,
                     blob_manager: &host_context.blob_manager,
                     inherit_query_parameters: !http_request.id.is_empty(),
+                    headers_rendered: send_http_request_request.headers_rendered.clone(),
                     request: http_request,
                     environment_id: environment_id.as_deref(),
                     update_source: UpdateSource::Plugin,
@@ -331,9 +332,25 @@ async fn build_plugin_reply(
                 );
                 let render_options = RenderOptions::throw();
 
+                let headers = if grpc_request.id.is_empty() {
+                    Default::default()
+                } else {
+                    match host_context.query_manager.connect().inherited_headers(
+                        &grpc_request.workspace_id,
+                        grpc_request.folder_id.as_deref(),
+                    ) {
+                        Ok(headers) => headers,
+                        Err(err) => {
+                            return Some(InternalEventPayload::ErrorResponse(ErrorResponse {
+                                error: format!("Failed to resolve headers: {err}"),
+                            }));
+                        }
+                    }
+                };
                 match render_grpc_request(
                     &grpc_request,
                     environment_chain,
+                    headers,
                     &template_callback,
                     &render_options,
                 )
@@ -403,9 +420,25 @@ async fn build_plugin_reply(
                         }));
                     }
                 };
+                let headers = if http_request.id.is_empty() {
+                    Default::default()
+                } else {
+                    match host_context.query_manager.connect().inherited_headers(
+                        &http_request.workspace_id,
+                        http_request.folder_id.as_deref(),
+                    ) {
+                        Ok(headers) => headers,
+                        Err(err) => {
+                            return Some(InternalEventPayload::ErrorResponse(ErrorResponse {
+                                error: format!("Failed to resolve headers: {err}"),
+                            }));
+                        }
+                    }
+                };
                 match render_http_request(
                     &http_request,
                     environment_chain,
+                    headers,
                     inherited,
                     &template_callback,
                     &render_options,
