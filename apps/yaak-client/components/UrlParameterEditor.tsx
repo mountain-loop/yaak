@@ -2,9 +2,7 @@ import { generateId } from "@yaakapp-internal/lib/generateId";
 import type { Folder, HttpRequest, WebsocketRequest, Workspace } from "@yaakapp-internal/models";
 import { patchModelById } from "@yaakapp-internal/models";
 import {
-  Button,
-  CountBadge,
-  DetailsBanner,
+  InheritedPairRows,
   type EditablePair,
   type PairEditorHandle,
   type PairEditorProps,
@@ -87,60 +85,13 @@ export function UrlParametersEditor({
         inherited.length ? "h-full grid grid-rows-[auto_minmax(0,1fr)] gap-y-1.5" : "h-full"
       }
     >
-      {inherited.length > 0 && (
-        <DetailsBanner
-          color="secondary"
-          className="text-sm max-h-52 overflow-y-auto"
-          defaultOpen
-          summary={
-            <>
-              Inherited <CountBadge count={inherited.length} />
-            </>
-          }
-        >
-          {inherited.map((row, i) => {
-            const { pair, source, action } = row;
-            return (
-              <div
-                key={i}
-                className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2 py-1"
-              >
-                <div className="min-w-0">
-                  <div className="font-mono truncate" title={pair.name}>
-                    {pair.name}
-                  </div>
-                  <div className="text-xs text-text-subtle truncate" title={source.name}>
-                    {source.model === "workspace" ? "Workspace" : "Folder"} · {source.name}
-                  </div>
-                </div>
-                <span className="font-mono truncate" title={pair.value}>
-                  {pair.value}
-                </span>
-                <div className="flex gap-1">
-                  {action === "dynamic" && (
-                    <span
-                      className="text-xs text-text-subtle"
-                      title="A query name or URL depends on a template that cannot be resolved safely in the editor."
-                    >
-                      Resolved at send time
-                    </span>
-                  )}
-                  {action === "override" && (
-                    <>
-                      <Button size="xs" variant="border" onClick={() => override(row, true)}>
-                        Override
-                      </Button>
-                      <Button size="xs" variant="border" onClick={() => override(row, false)}>
-                        Disable
-                      </Button>
-                    </>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </DetailsBanner>
-      )}
+      <InheritedPairRows
+        rows={inherited}
+        sourceLabel={({ source }) =>
+          `${source.model === "workspace" ? "Workspace" : "Folder"} · ${source.name}`
+        }
+        onOverride={override}
+      />
       <BaseUrlParametersEditor
         setRef={handleInitPairEditorRef}
         forceUpdateKey={forceUpdateKey + urlParametersKey + overrideKey}

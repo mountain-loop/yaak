@@ -2,7 +2,7 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { Folder, HttpRequest, Workspace } from "@yaakapp-internal/models";
+import type { Folder, HttpRequest, WebsocketRequest, Workspace } from "@yaakapp-internal/models";
 import { EditorHostProvider } from "@yaakapp-internal/ui";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -10,6 +10,35 @@ import { expect, test, vi } from "vite-plus/test";
 import { useInheritedQueryParameters } from "../hooks/useInheritedQueryParameters";
 import { inheritedQueryParameters } from "../lib/inheritedQueryParameters";
 import { UrlParametersEditor } from "./UrlParameterEditor";
+
+// Focus traps need layout, which happy-dom doesn't provide.
+vi.mock("focus-trap-react", () => ({
+  FocusTrap: ({ children }: { children: React.ReactNode }) => children,
+}));
+
+async function selectAction(host: HTMLElement, action: string, count: number) {
+  const buttons = host.querySelectorAll<HTMLButtonElement>("details button[aria-haspopup]");
+  expect(buttons).toHaveLength(count);
+  const button = buttons[count - 1]!;
+  expect(button.tabIndex).toBe(0);
+  await act(async () => button.click());
+  expect(button.getAttribute("aria-expanded")).toBe("true");
+  const menu = document.querySelector('[role="menu"]');
+  expect(menu?.textContent).toContain(action);
+  const press = async (key: string) => {
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key }));
+    });
+  };
+  await press("ArrowDown");
+  await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Override"));
+  if (action === "Disable") {
+    await press("ArrowDown");
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Disable"));
+  }
+  await press("Enter");
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+}
 
 vi.mock("@yaakapp-internal/platform", () => ({ platform: { osType: () => "macos" } }));
 const patch = vi.hoisted(() => vi.fn());
@@ -68,13 +97,22 @@ test("settings and request editors keep inherited groups separate from editable 
   const root = createRoot(host);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const render = async (
-    model: Workspace | Folder | HttpRequest,
+    model: Workspace | Folder | HttpRequest | WebsocketRequest,
     parents: (Workspace | Folder)[],
   ) => {
     await act(async () =>
       root.render(
         <EditorHostProvider
-          value={{ Input: ({ defaultValue }) => <input defaultValue={defaultValue ?? ""} /> }}
+          value={{
+            Input: ({ defaultValue, disabled, readOnly, autocompleteVariables }) => (
+              <input
+                disabled={disabled}
+                readOnly={readOnly}
+                data-templates={autocompleteVariables === true}
+                defaultValue={defaultValue ?? ""}
+              />
+            ),
+          }}
         >
           <UrlParametersEditor
             model={model}
@@ -93,23 +131,47 @@ test("settings and request editors keep inherited groups separate from editable 
     expect(host.querySelector("details")).toBeNull();
     expect(host.querySelector('input[value="client"]')).toBeTruthy();
     await render(folder, [workspace]);
-    expect(host.textContent).toContain("Workspace · Shared");
+    expect(host.querySelector("details button")?.getAttribute("aria-label")).toContain(
+      "Workspace · Shared",
+    );
+    expect(
+      host.querySelector('details input[value="${[ client ]}"][data-templates="true"]'),
+    ).toBeTruthy();
     await render(request, [folder, workspace]);
-    expect(host.textContent).toContain("Folder · Catalog");
-    expect(host.textContent).toContain("second");
-    expect(host.querySelector('input[value="tag"]')).toBeNull();
+    expect(host.querySelector("summary")?.textContent).toContain("3");
+    expect(host.querySelector("details")?.textContent).not.toContain("Disable");
+    expect(host.querySelector("details [inert]")).toBeTruthy();
+    expect(host.querySelector('details [title*="Folder · Catalog"]')).toBeTruthy();
+    expect(host.querySelector('details input[value="second"]')).toBeTruthy();
+    expect(host.querySelectorAll('input[value="tag"][disabled][readonly]')).toHaveLength(2);
     for (const action of ["Override", "Disable"]) {
-      const buttons = [...host.querySelectorAll("button")].filter((b) => b.textContent === action);
-      expect(buttons).toHaveLength(2);
-      await act(async () => buttons[1]?.click());
+      await selectAction(host, action, 2);
       const [type, id, update] = patch.mock.lastCall!;
       expect([type, id]).toEqual(["http_request", "rq_test"]);
-      expect(update(request).urlParameters).toEqual([
+      const updated = update(request);
+      expect(updated.urlParameters).toEqual([
         ...request.urlParameters,
         { name: "tag", value: "", enabled: action === "Override", id: expect.any(String) },
       ]);
+      await render(updated, [folder, workspace]);
+      expect(host.querySelector("summary")?.textContent).toContain("1");
+      await render(request, [folder, workspace]);
+      expect(host.querySelector("summary")?.textContent).toContain("3");
     }
     expect(folder.urlParameters).toHaveLength(2);
+    const socket = {
+      model: "websocket_request",
+      id: "ws_test",
+      urlParameters: request.urlParameters,
+    } as WebsocketRequest;
+    await render(socket, [workspace]);
+    await selectAction(host, "Disable", 1);
+    const [type, id, update] = patch.mock.lastCall!;
+    expect([type, id]).toEqual(["websocket_request", "ws_test"]);
+    expect(update(socket).urlParameters).toEqual([
+      ...request.urlParameters,
+      { name: "client", value: "", enabled: false, id: expect.any(String) },
+    ]);
   } finally {
     await act(async () => root.unmount());
     vi.unstubAllGlobals();
@@ -140,7 +202,7 @@ test("Override checks rendered names in the active environment and again against
       folder ? [folder, workspace] : [workspace],
     );
     return (
-      <EditorHostProvider value={{ Input: () => <input /> }}>
+      <EditorHostProvider value={{ Input: ({ defaultValue }) => <span>{defaultValue}</span> }}>
         <UrlParametersEditor
           model={request}
           inherited={inherited}
@@ -169,9 +231,7 @@ test("Override checks rendered names in the active environment and again against
     expect(host.textContent).toContain("first");
     expect(host.textContent).toContain("second");
     for (const action of ["Override", "Disable"]) {
-      const buttons = [...host.querySelectorAll("button")].filter((b) => b.textContent === action);
-      expect(buttons).toHaveLength(1);
-      await act(async () => buttons[0]!.click());
+      await selectAction(host, action, 1);
       const update = patch.mock.lastCall![2];
       const updated = update(request);
       expect(updated.urlParameters).toEqual([
@@ -186,11 +246,14 @@ test("Override checks rendered names in the active environment and again against
       ]) {
         expect(update(pending)).toBe(pending);
       }
+      await render("tag");
+      expect(host.querySelector("details")).toBeNull();
+      await render("Tag");
     }
     for (const dynamic of ["${[ prompt() ]}", "${[ key ]}"]) {
       await render(dynamic);
       expect(host.textContent).toContain("Resolved at send time");
-      expect(host.textContent).not.toContain("Override");
+      expect(host.querySelector("details button[aria-haspopup]")).toBeNull();
     }
     await render("tag");
     expect(host.querySelector("details")).toBeNull();
