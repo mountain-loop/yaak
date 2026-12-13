@@ -43,6 +43,8 @@ interface Props<T> {
   autocompleteFunctions?: boolean;
   autocompleteVariables?: boolean;
   stateKey: string;
+  /** Changes when the data changed under the form, so its inputs read it again. */
+  forceUpdateKey?: string;
   className?: string;
   disabled?: boolean;
 }
@@ -54,6 +56,7 @@ export function DynamicForm<T extends Record<string, JsonPrimitive>>({
   autocompleteVariables,
   autocompleteFunctions,
   stateKey,
+  forceUpdateKey,
   className,
   disabled,
 }: Props<T>) {
@@ -70,6 +73,7 @@ export function DynamicForm<T extends Record<string, JsonPrimitive>>({
       inputs={inputs}
       setDataAttr={setDataAttr}
       stateKey={stateKey}
+      forceUpdateKey={forceUpdateKey}
       autocompleteFunctions={autocompleteFunctions}
       autocompleteVariables={autocompleteVariables}
       data={data}
@@ -98,7 +102,12 @@ function FormInputsStack<T extends Record<string, JsonPrimitive>>({
 
 type FormInputsProps<T> = Pick<
   Props<T>,
-  "inputs" | "autocompleteFunctions" | "autocompleteVariables" | "stateKey" | "data"
+  | "inputs"
+  | "autocompleteFunctions"
+  | "autocompleteVariables"
+  | "stateKey"
+  | "forceUpdateKey"
+  | "data"
 > & {
   setDataAttr: (name: string, value: JsonPrimitive) => void;
   disabled?: boolean;
@@ -109,10 +118,12 @@ function FormInputs<T extends Record<string, JsonPrimitive>>({
   autocompleteFunctions,
   autocompleteVariables,
   stateKey,
+  forceUpdateKey: ogForceUpdateKey,
   setDataAttr,
   data,
   disabled,
 }: FormInputsProps<T>) {
+  const forceUpdateKey = ogForceUpdateKey == null ? stateKey : `${stateKey}::${ogForceUpdateKey}`;
   return (
     <>
       {inputs?.map((input, i) => {
@@ -143,6 +154,7 @@ function FormInputs<T extends Record<string, JsonPrimitive>>({
               <TextArg
                 key={i + stateKey}
                 stateKey={stateKey}
+                forceUpdateKey={forceUpdateKey}
                 arg={input}
                 autocompleteFunctions={autocompleteFunctions || false}
                 autocompleteVariables={autocompleteVariables || false}
@@ -157,6 +169,7 @@ function FormInputs<T extends Record<string, JsonPrimitive>>({
               <EditorArg
                 key={i + stateKey}
                 stateKey={stateKey}
+                forceUpdateKey={forceUpdateKey}
                 arg={input}
                 autocompleteFunctions={autocompleteFunctions || false}
                 autocompleteVariables={autocompleteVariables || false}
@@ -212,6 +225,7 @@ function FormInputs<T extends Record<string, JsonPrimitive>>({
                       inputs={input.inputs}
                       setDataAttr={setDataAttr}
                       stateKey={stateKey}
+                      forceUpdateKey={ogForceUpdateKey}
                       autocompleteFunctions={autocompleteFunctions || false}
                       autocompleteVariables={autocompleteVariables}
                     />
@@ -231,6 +245,7 @@ function FormInputs<T extends Record<string, JsonPrimitive>>({
                   inputs={input.inputs}
                   setDataAttr={setDataAttr}
                   stateKey={stateKey}
+                  forceUpdateKey={ogForceUpdateKey}
                   autocompleteFunctions={autocompleteFunctions || false}
                   autocompleteVariables={autocompleteVariables}
                 />
@@ -252,6 +267,7 @@ function FormInputs<T extends Record<string, JsonPrimitive>>({
                   inputs={input.inputs}
                   setDataAttr={setDataAttr}
                   stateKey={stateKey}
+                  forceUpdateKey={ogForceUpdateKey}
                   autocompleteFunctions={autocompleteFunctions || false}
                   autocompleteVariables={autocompleteVariables}
                 />
@@ -265,6 +281,7 @@ function FormInputs<T extends Record<string, JsonPrimitive>>({
                 key={i + stateKey}
                 arg={input}
                 stateKey={stateKey}
+                forceUpdateKey={forceUpdateKey}
                 onChange={(v) => setDataAttr(input.name, v)}
                 value={
                   data[input.name] != null ? String(data[input.name]) : (input.defaultValue ?? "[]")
@@ -287,6 +304,7 @@ function TextArg({
   autocompleteFunctions,
   autocompleteVariables,
   stateKey,
+  forceUpdateKey,
 }: {
   arg: FormInputText;
   value: string;
@@ -294,6 +312,7 @@ function TextArg({
   autocompleteFunctions: boolean;
   autocompleteVariables: boolean;
   stateKey: string;
+  forceUpdateKey: string;
 }) {
   const props: InputProps = {
     onChange,
@@ -309,7 +328,7 @@ function TextArg({
     size: INPUT_SIZE,
     hideLabel: arg.hideLabel ?? arg.label == null,
     placeholder: arg.placeholder ?? undefined,
-    forceUpdateKey: stateKey,
+    forceUpdateKey,
     autocomplete: arg.completionOptions ? { options: arg.completionOptions } : undefined,
     stateKey,
     autocompleteFunctions,
@@ -328,6 +347,7 @@ function EditorArg({
   autocompleteFunctions,
   autocompleteVariables,
   stateKey,
+  forceUpdateKey: dataKey,
 }: {
   arg: FormInputEditor;
   value: string;
@@ -335,13 +355,14 @@ function EditorArg({
   autocompleteFunctions: boolean;
   autocompleteVariables: boolean;
   stateKey: string;
+  forceUpdateKey: string;
 }) {
   const id = `input-${arg.name}`;
 
   // Read-only editor force refresh for every defaultValue change
   // Should this be built into the <Editor/> component?
   const [popoutKey, regeneratePopoutKey] = useRandomKey();
-  const forceUpdateKey = popoutKey + (arg.readOnly ? arg.defaultValue + stateKey : stateKey);
+  const forceUpdateKey = popoutKey + (arg.readOnly ? arg.defaultValue + dataKey : dataKey);
 
   return (
     <div className="w-full grid grid-cols-1 grid-rows-[auto_minmax(0,1fr)]">
@@ -566,11 +587,13 @@ function KeyValueArg({
   onChange,
   value,
   stateKey,
+  forceUpdateKey,
 }: {
   arg: FormInputKeyValue;
   value: string;
   onChange: (v: string) => void;
   stateKey: string;
+  forceUpdateKey: string;
 }) {
   const pairs: Pair[] = useMemo(() => {
     try {
@@ -602,6 +625,7 @@ function KeyValueArg({
         pairs={pairs}
         onChange={handleChange}
         stateKey={stateKey}
+        forceUpdateKey={forceUpdateKey}
         namePlaceholder="name"
         valuePlaceholder="value"
         noScroll
