@@ -37,6 +37,9 @@ export function useReturnPoint(requestId: string | null): RequestVersionComparis
 const SEND_MODELS = ["http_response", "grpc_connection", "websocket_connection"];
 const REQUEST_MODELS = ["http_request", "grpc_request", "websocket_request"];
 
+/** The last state seen of each send still open, to tell a step from progress */
+const openSendStates = new Map<string, string | undefined>();
+
 /**
  * The requests whose return point a batch of writes could have changed: the
  * request itself written or deleted (Load, Back, an edit that reaches the saved
@@ -44,11 +47,13 @@ const REQUEST_MODELS = ["http_request", "grpc_request", "websocket_request"];
  * window, other windows and other processes alike, so every open client stays
  * in step.
  *
- * Finishing matters as much as starting: the desktop creates a response before
- * the send reaches the step that ends the way back (it waits on plugins in
- * between), so a refresh on creation alone can read the way back just before
- * it ends. The closing write always comes after. Progress writes in between are
- * left out, so a streaming body doesn't refetch on every chunk.
+ * Every step of a send counts, not only its start: the desktop creates a
+ * response before the send reaches the step that ends the way back (it waits on
+ * plugins in between), so a refresh on creation alone can read the way back
+ * just before it ends. The send connecting comes after that step, which matters
+ * for a stream that stays open for minutes, and so does it closing. Progress
+ * writes that keep the same state are left out, so a streaming body doesn't
+ * refetch on every chunk.
  */
 export function requestsTouchedBy(payloads: ModelPayload[]): string[] {
   const ids = new Set<string>();
@@ -61,13 +66,15 @@ export function requestsTouchedBy(payloads: ModelPayload[]): string[] {
     };
     if (REQUEST_MODELS.includes(model.model)) {
       ids.add(model.id);
-    } else if (
-      SEND_MODELS.includes(model.model) &&
-      payload.change.type === "upsert" &&
-      (payload.change.created || model.state === "closed") &&
-      model.requestId
-    ) {
-      ids.add(model.requestId);
+    } else if (SEND_MODELS.includes(model.model) && model.requestId) {
+      if (payload.change.type !== "upsert") {
+        openSendStates.delete(model.id);
+        continue;
+      }
+      const stepped = payload.change.created || openSendStates.get(model.id) !== model.state;
+      if (model.state === "closed") openSendStates.delete(model.id);
+      else openSendStates.set(model.id, model.state);
+      if (stepped) ids.add(model.requestId);
     }
   }
   return Array.from(ids);

@@ -75,14 +75,35 @@ describe("return point refresh", () => {
     ).toEqual(["rq_http", "rq_ws"]);
   });
 
-  test("a response streaming in, or an unrelated model, refreshes nothing", async () => {
+  test("a send connecting refreshes it once, since a stream can stay open long after the way back ends", async () => {
     const { requestsTouchedBy } = await import("./requestReturnPoints");
+    const streaming = (state: string) =>
+      payload({ model: "http_response", id: "rs_sse", requestId: "rq_sse", state }, updated);
     expect(
       requestsTouchedBy([
         payload(
-          { model: "http_response", id: "rs_1", requestId: "rq_1", state: "connected" },
-          updated,
+          { model: "http_response", id: "rs_sse", requestId: "rq_sse", state: "initialized" },
+          created,
         ),
+      ]),
+    ).toEqual(["rq_sse"]);
+    expect(requestsTouchedBy([streaming("initialized")])).toEqual([]);
+    expect(requestsTouchedBy([streaming("connected")])).toEqual(["rq_sse"]);
+    expect(requestsTouchedBy([streaming("connected")])).toEqual([]);
+    expect(requestsTouchedBy([streaming("closed")])).toEqual(["rq_sse"]);
+  });
+
+  test("a response streaming in, or an unrelated model, refreshes nothing", async () => {
+    const { requestsTouchedBy } = await import("./requestReturnPoints");
+    const chunk = payload(
+      { model: "http_response", id: "rs_chunks", requestId: "rq_1", state: "connected" },
+      updated,
+    );
+    requestsTouchedBy([chunk]);
+    expect(
+      requestsTouchedBy([
+        chunk,
+        chunk,
         payload({ model: "folder", id: "fl_1" }, updated),
         payload({ model: "key_value", id: "kv_1" }, created),
       ]),
