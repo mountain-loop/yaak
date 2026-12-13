@@ -106,6 +106,63 @@ async fn all_protocols_resolve_once_and_only_render_winning_values() {
 }
 
 #[tokio::test]
+async fn disabled_names_are_best_effort_but_enabled_rows_still_fail() {
+    let calls = Calls::default();
+    let opt = RenderOptions::throw();
+    let disabled =
+        |name| HttpRequestHeader { enabled: false, ..header(name, "${[ forbidden() ]}") };
+    let layers = InheritedHeaders::Layers(vec![
+        vec![disabled("X-${[ absent ]}"), header("X-Keep", "ok")],
+        vec![header("Accept", "${[ forbidden() ]}")],
+    ]);
+    let env = vec![Environment {
+        variables: vec![EnvironmentVariable {
+            name: "key".into(),
+            value: "aCCept".into(),
+            enabled: true,
+            ..Default::default()
+        }],
+        ..Default::default()
+    }];
+    for (row, should_fail) in [
+        (disabled("X-${[ missing ]}"), false),
+        (header("X-${[ missing ]}", "enabled"), true),
+        (header("X-Enabled", "${[ missing ]}"), true),
+    ] {
+        let rows = vec![row, disabled("${[ key ]}")];
+        let http = HttpRequest { headers: rows.clone(), ..Default::default() };
+        let ws = WebsocketRequest { headers: rows.clone(), ..Default::default() };
+        let grpc = GrpcRequest { metadata: rows, ..Default::default() };
+        let http = render_http_request(
+            &http,
+            env.clone(),
+            layers.clone(),
+            Default::default(),
+            &calls,
+            &opt,
+        )
+        .await;
+        let ws = render_websocket_request(
+            &ws,
+            env.clone(),
+            layers.clone(),
+            Default::default(),
+            &calls,
+            &opt,
+        )
+        .await;
+        let grpc = render_grpc_request(&grpc, env.clone(), layers.clone(), &calls, &opt).await;
+        assert_eq!([http.is_err(), ws.is_err(), grpc.is_err()], [should_fail; 3]);
+        if !should_fail {
+            let expected = [header("X-Keep", "ok")];
+            assert_eq!(http.unwrap().headers, expected);
+            assert_eq!(ws.unwrap().headers, expected);
+            assert_eq!(grpc.unwrap().metadata, expected);
+        }
+    }
+}
+
+#[tokio::test]
 async fn plugin_edits_only_render_new_rows() {
     let calls = Calls::default();
     let local = [

@@ -65,7 +65,12 @@ impl InheritedHeaders {
                     rows.push(header);
                     continue;
                 }
-                header.name = parse_and_render(&header.name, vars, callback, options).await?;
+                // Disabled rows can shadow a parent only if their name resolves.
+                header.name = match parse_and_render(&header.name, vars, callback, options).await {
+                    Ok(name) => name,
+                    Err(_) if !header.enabled => continue,
+                    Err(err) => return Err(err),
+                };
                 let key = header.name.to_ascii_lowercase();
                 if key.is_empty() || claimed.contains(&key) {
                     continue;

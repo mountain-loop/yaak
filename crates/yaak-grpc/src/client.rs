@@ -130,13 +130,11 @@ async fn reflection_sends_repeated_metadata_in_order() {
     let uri = format!("http://{}", listener.local_addr().unwrap()).parse().unwrap();
     let service = tonic_reflection::server::Builder::configure().build_v1().unwrap();
     let service = InterceptedService::new(service, |req: Request<()>| {
-        let values = req
-            .metadata()
-            .get_all("x-test")
-            .iter()
-            .map(|v| v.to_str().unwrap())
-            .collect::<Vec<_>>();
-        assert_eq!(values, ["one", "two"]);
+        for key in ["x-test", "x-mixed"] {
+            let values =
+                req.metadata().get_all(key).iter().map(|v| v.to_str().unwrap()).collect::<Vec<_>>();
+            assert_eq!(values, ["one", "two"]);
+        }
         Ok(req)
     });
     let server =
@@ -146,8 +144,10 @@ async fn reflection_sends_repeated_metadata_in_order() {
         .send_reflection_request(
             MessageRequest::ListServices(String::new()),
             &[
-                ("X-Test".into(), "one".into()),
+                ("x-test".into(), "one".into()),
                 ("x-test".into(), "two".into()),
+                ("X-Mixed".into(), "one".into()),
+                ("x-mixed".into(), "two".into()),
             ],
         )
         .await

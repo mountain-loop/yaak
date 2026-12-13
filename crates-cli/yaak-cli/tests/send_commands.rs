@@ -77,6 +77,10 @@ fn rendered_header_inheritance_on_the_wire() {
                             enabled: false,
                             ..header("x-region", "${[ missing ]}")
                         },
+                        HttpRequestHeader {
+                            enabled: false,
+                            ..header("X-${[ missing ]}", "${[ missing ]}")
+                        },
                         header("X-MODE", "local"),
                         header("x-mode", "again"),
                     ],
