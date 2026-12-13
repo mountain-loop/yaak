@@ -1720,6 +1720,266 @@ mod tests {
         assert!(query_manager.connect().list_model_versions("rq_not_stored").unwrap().is_empty());
     }
 
+    fn param(name: &str, value: &str, enabled: bool) -> yaak_models::models::HttpUrlParameter {
+        yaak_models::models::HttpUrlParameter {
+            name: name.to_string(),
+            value: value.to_string(),
+            enabled,
+            id: None,
+        }
+    }
+
+    fn header(name: &str, value: &str, enabled: bool) -> yaak_models::models::HttpRequestHeader {
+        yaak_models::models::HttpRequestHeader {
+            name: name.to_string(),
+            value: value.to_string(),
+            enabled,
+            id: None,
+        }
+    }
+
+    /// A workspace and a folder in it, each with a query parameter and a header for
+    /// requests to inherit (#880, #881), and a request in the folder with its own rows.
+    fn seed_inheritance(
+        query_manager: &QueryManager,
+        own_params: Vec<yaak_models::models::HttpUrlParameter>,
+        own_headers: Vec<yaak_models::models::HttpRequestHeader>,
+    ) -> HttpRequest {
+        query_manager
+            .with_tx(|tx| {
+                let workspace = tx.get_workspace("wk_test")?;
+                tx.upsert_workspace(
+                    &Workspace {
+                        url_parameters: vec![param("api_key", "from-workspace", true)],
+                        headers: vec![header("X-Workspace", "ws", true)],
+                        ..workspace
+                    },
+                    &UpdateSource::Sync,
+                )?;
+                let folder = tx.upsert_folder(
+                    &yaak_models::models::Folder {
+                        id: "fl_test".to_string(),
+                        workspace_id: "wk_test".to_string(),
+                        url_parameters: vec![param("region", "eu", true)],
+                        headers: vec![header("X-Folder", "folder", true)],
+                        ..Default::default()
+                    },
+                    &UpdateSource::Sync,
+                )?;
+                tx.upsert_http_request(
+                    &HttpRequest {
+                        workspace_id: "wk_test".to_string(),
+                        folder_id: Some(folder.id),
+                        url: "http://localhost/items".to_string(),
+                        url_parameters: own_params,
+                        headers: own_headers,
+                        ..Default::default()
+                    },
+                    &UpdateSource::Sync,
+                )
+            })
+            .expect("Failed to seed inheritance")
+    }
+
+    fn sent_header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+        headers.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+    }
+
+    fn version_of(
+        query_manager: &QueryManager,
+        response: &HttpResponse,
+    ) -> yaak_models::models::ModelVersion {
+        let version_id = response.version_id.clone().expect("a stored send records a version");
+        query_manager.connect().get_model_version(&version_id).expect("Failed to load version")
+    }
+
+    /// What is sent includes everything inherited, but a version holds only the
+    /// request's own rows: inherited values live on the workspace and folder.
+    #[tokio::test]
+    async fn inherited_query_parameters_and_headers_are_sent_but_not_versioned() {
+        let (query_manager, blob_manager, temp_dir) = seed_send_storage();
+        let request = seed_inheritance(
+            &query_manager,
+            vec![param("page", "1", true)],
+            vec![header("X-Own", "own", true)],
+        );
+
+        let (response, sent) =
+            recorded_send(&query_manager, &blob_manager, temp_dir.path(), &request).await;
+
+        assert!(response.url.contains("api_key=from-workspace"), "sent {}", response.url);
+        assert!(response.url.contains("region=eu"), "sent {}", response.url);
+        assert!(response.url.contains("page=1"), "sent {}", response.url);
+        assert_eq!(sent_header(&sent, "X-Workspace"), Some("ws"));
+        assert_eq!(sent_header(&sent, "X-Folder"), Some("folder"));
+        assert_eq!(sent_header(&sent, "X-Own"), Some("own"));
+
+        let document = version_of(&query_manager, &response).document;
+        let params = document.get("urlParameters").unwrap().to_string();
+        let headers = document.get("headers").unwrap().to_string();
+        assert!(
+            params.contains("page") && !params.contains("api_key") && !params.contains("region")
+        );
+        assert!(headers.contains("X-Own") && !headers.contains("X-Workspace"));
+        assert!(!headers.contains("X-Folder"));
+    }
+
+    /// Overriding an inherited row, or switching it off with a disabled row of the same
+    /// name, is the request's own content, so it is versioned and Load puts it back.
+    #[tokio::test]
+    async fn overrides_of_inherited_rows_are_versioned_and_restored() {
+        let (query_manager, blob_manager, temp_dir) = seed_send_storage();
+        let request = seed_inheritance(
+            &query_manager,
+            vec![param("api_key", "mine", true)],
+            vec![header("X-Folder", "", false)],
+        );
+
+        let (response, sent) =
+            recorded_send(&query_manager, &blob_manager, temp_dir.path(), &request).await;
+        assert!(response.url.contains("api_key=mine"), "sent {}", response.url);
+        assert!(!response.url.contains("from-workspace"), "sent {}", response.url);
+        assert_eq!(sent_header(&sent, "X-Folder"), None, "the disabled row suppresses it");
+
+        // Dropping both overrides is a change to the request
+        let version = version_of(&query_manager, &response);
+        query_manager
+            .with_tx(|tx| {
+                tx.upsert_http_request(
+                    &HttpRequest {
+                        url_parameters: Vec::new(),
+                        headers: Vec::new(),
+                        ..tx.get_http_request(&request.id)?
+                    },
+                    &UpdateSource::Sync,
+                )
+            })
+            .unwrap();
+        assert!(!query_manager.connect().request_matches_version(&version).unwrap());
+
+        // Loading the version brings both back, and the next send behaves as the first
+        query_manager
+            .with_tx(|tx| tx.restore_request_version(&version.id, &UpdateSource::Sync))
+            .unwrap();
+        let live = query_manager.connect().get_http_request(&request.id).unwrap();
+        assert_eq!(live.url_parameters, vec![param("api_key", "mine", true)]);
+        assert_eq!(live.headers, vec![header("X-Folder", "", false)]);
+        let again = stored_send(
+            &query_manager,
+            &blob_manager,
+            temp_dir.path(),
+            &live,
+            SendRequestSource::Stored,
+        )
+        .await;
+        assert_eq!(again.url, response.url);
+        assert_eq!(again.version_id, response.version_id);
+    }
+
+    /// A version is the request's own content, so a parent changing after a send does not
+    /// make the request look changed: the next send sends the new inherited values under the
+    /// same version, and restoring that version leaves the parents alone.
+    #[tokio::test]
+    async fn a_parent_change_after_a_send_is_not_a_request_change() {
+        let (query_manager, blob_manager, temp_dir) = seed_send_storage();
+        let request = seed_inheritance(&query_manager, Vec::new(), Vec::new());
+
+        let (first, first_sent) =
+            recorded_send(&query_manager, &blob_manager, temp_dir.path(), &request).await;
+        let version = version_of(&query_manager, &first);
+
+        query_manager
+            .with_tx(|tx| {
+                let workspace = tx.get_workspace("wk_test")?;
+                tx.upsert_workspace(
+                    &Workspace {
+                        url_parameters: vec![param("api_key", "rotated", true)],
+                        ..workspace
+                    },
+                    &UpdateSource::Sync,
+                )?;
+                let folder = tx.get_folder("fl_test")?;
+                tx.upsert_folder(
+                    &yaak_models::models::Folder {
+                        headers: vec![header("X-Folder", "changed", true)],
+                        ..folder
+                    },
+                    &UpdateSource::Sync,
+                )
+            })
+            .unwrap();
+
+        // Nothing in the request changed, so its old response does not say otherwise
+        assert!(query_manager.connect().request_matches_version(&version).unwrap());
+
+        let (second, second_sent) =
+            recorded_send(&query_manager, &blob_manager, temp_dir.path(), &request).await;
+        assert!(second.url.contains("api_key=rotated"), "sent {}", second.url);
+        assert_eq!(sent_header(&second_sent, "X-Folder"), Some("changed"));
+        assert_ne!(second.url, first.url);
+        assert_eq!(second.version_id, first.version_id, "same request content, same version");
+
+        // What each response actually sent is still on the response itself
+        assert!(first.url.contains("api_key=from-workspace"));
+        assert_eq!(sent_header(&first_sent, "X-Folder"), Some("folder"));
+
+        // Restoring the version writes only the request; the parents keep their new values
+        query_manager
+            .with_tx(|tx| tx.restore_request_version(&version.id, &UpdateSource::Sync))
+            .unwrap();
+        let db = query_manager.connect();
+        assert_eq!(
+            db.get_workspace("wk_test").unwrap().url_parameters,
+            vec![param("api_key", "rotated", true)]
+        );
+        assert_eq!(
+            db.get_folder("fl_test").unwrap().headers,
+            vec![header("X-Folder", "changed", true)]
+        );
+    }
+
+    /// Keeps the headers of the request it was asked to send, which the stub's response
+    /// never reports back.
+    struct RecordingExecutor {
+        headers: std::sync::Mutex<Vec<(String, String)>>,
+    }
+
+    #[async_trait]
+    impl SendRequestExecutor for RecordingExecutor {
+        async fn send(
+            &self,
+            sendable_request: SendableHttpRequest,
+            event_tx: mpsc::Sender<SenderHttpResponseEvent>,
+            cookie_behavior: CookieBehavior,
+        ) -> yaak_http::error::Result<yaak_http::sender::HttpResponse> {
+            *self.headers.lock().unwrap() = sendable_request.headers.clone();
+            StubExecutor { body: b"hello world" }
+                .send(sendable_request, event_tx, cookie_behavior)
+                .await
+        }
+    }
+
+    /// A stored send, and the headers it put on the wire.
+    async fn recorded_send(
+        query_manager: &QueryManager,
+        blob_manager: &BlobManager,
+        response_dir: &std::path::Path,
+        request: &HttpRequest,
+    ) -> (HttpResponse, Vec<(String, String)>) {
+        let executor = RecordingExecutor { headers: Default::default() };
+        let response = send_with(
+            query_manager,
+            blob_manager,
+            response_dir,
+            request,
+            SendRequestSource::Stored,
+            &executor,
+        )
+        .await;
+        let headers = executor.headers.lock().unwrap().clone();
+        (response, headers)
+    }
+
     async fn stored_send(
         query_manager: &QueryManager,
         blob_manager: &BlobManager,
@@ -1728,6 +1988,17 @@ mod tests {
         source: SendRequestSource,
     ) -> HttpResponse {
         let executor = StubExecutor { body: b"hello world" };
+        send_with(query_manager, blob_manager, response_dir, request, source, &executor).await
+    }
+
+    async fn send_with(
+        query_manager: &QueryManager,
+        blob_manager: &BlobManager,
+        response_dir: &std::path::Path,
+        request: &HttpRequest,
+        source: SendRequestSource,
+        executor: &dyn SendRequestExecutor,
+    ) -> HttpResponse {
         let inputs = resolve_send_inputs(query_manager, request, source, None, None)
             .expect("Failed to resolve send inputs");
         send_http_request(SendHttpRequestParams {
@@ -1744,7 +2015,7 @@ mod tests {
             cancelled_rx: None,
             existing_response: None,
             prepare_sendable_request: None,
-            executor: &executor,
+            executor,
         })
         .await
         .expect("send should succeed")
