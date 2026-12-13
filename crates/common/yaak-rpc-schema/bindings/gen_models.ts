@@ -102,6 +102,7 @@ export type Folder = {
   authenticationType: string | null;
   description: string;
   headers: Array<HttpRequestHeader>;
+  urlParameters: Array<HttpUrlParameter>;
   name: string;
   sortPriority: number;
   settingSendCookies: InheritedBoolSetting;
@@ -551,6 +552,7 @@ export type Workspace = {
   authenticationType: string | null;
   description: string;
   headers: Array<HttpRequestHeader>;
+  urlParameters: Array<HttpUrlParameter>;
   name: string;
   encryptionKeyChallenge: string | null;
   settingValidateCertificates: boolean;

@@ -10,7 +10,7 @@ import {
   SettingValue,
 } from "./SettingRow";
 import { SettingsPage } from "./SettingsPage";
-import type { SettingsCallbacks, SettingsView } from "./types";
+import type { SettingsCallbacks, SettingsValues, SettingsView } from "./types";
 
 export interface SettingsGeneralProps {
   view: SettingsView;
@@ -87,7 +87,12 @@ export function SettingsGeneral({ view, callbacks, banner, extraSections }: Sett
   );
 }
 
-/** The update channel, how updates install, and the check button */
+/** Honor either opt-out from when checks and downloads were separate settings. */
+export function automaticUpdatesEnabled(values: SettingsValues) {
+  return values.autoupdate && values.autoDownloadUpdates;
+}
+
+/** The update channel, background updates, and the check button */
 export function SettingsUpdatesSection({
   view,
   callbacks,
@@ -96,6 +101,7 @@ export function SettingsUpdatesSection({
   callbacks: Pick<SettingsCallbacks, "onChange" | "onCheckForUpdates">;
 }) {
   const { app, values } = view;
+  const automatic = automaticUpdatesEnabled(values);
   return (
     <SettingsSection title="Updates">
       <SettingRow
@@ -126,23 +132,21 @@ export function SettingsUpdatesSection({
       </SettingRow>
 
       <SettingRowSelect
-        title="Update Behavior"
-        description="Choose whether updates are installed automatically or manually."
+        title="Updates"
+        description={
+          automatic
+            ? "Check for and download updates in the background. Ask before installing."
+            : "Only check for updates when requested."
+        }
         name="autoupdate"
-        value={values.autoupdate ? "auto" : "manual"}
-        onChange={(v) => callbacks.onChange({ autoupdate: v === "auto" })}
+        value={automatic ? "auto" : "manual"}
+        onChange={(v) =>
+          callbacks.onChange({ autoupdate: v === "auto", autoDownloadUpdates: v === "auto" })
+        }
         options={[
           { label: "Automatic", value: "auto" },
           { label: "Manual", value: "manual" },
         ]}
-      />
-
-      <SettingRowBoolean
-        title="Automatically download updates"
-        description={`Download ${app.name} updates in the background so they are ready to install.`}
-        disabled={!values.autoupdate}
-        checked={values.autoDownloadUpdates}
-        onChange={(autoDownloadUpdates) => callbacks.onChange({ autoDownloadUpdates })}
       />
 
       {view.updates?.notificationsSetting !== false && (

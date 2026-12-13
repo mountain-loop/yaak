@@ -27,10 +27,22 @@ impl YaakUpdater {
     pub async fn check_now<R: Runtime>(
         &mut self,
         window: &WebviewWindow<R>,
-        mode: UpdateMode,
-        auto_download: bool,
         update_trigger: UpdateTrigger,
     ) -> Result<bool> {
+        let settings = window.db().get_settings();
+        let mode = UpdateMode::new(&settings.update_channel);
+        let auto_download = settings.automatic_updates_enabled();
+        if update_trigger == UpdateTrigger::Background {
+            if !auto_download || is_dev() {
+                return Ok(false);
+            }
+            if let Some(i) = self.last_check
+                && i.elapsed() < mode.check_interval()
+            {
+                return Ok(false);
+            }
+        }
+
         // One check and one update at a time, whichever window or trigger asks. The user who
         // asks while one is in hand sees where it stands, so there's no "no update" to show.
         let token = match window.state::<UpdateGate>().begin_check() {
@@ -45,7 +57,6 @@ impl YaakUpdater {
             }
         };
 
-        let settings = window.db().get_settings();
         let update_key = format!("{:x}", md5::compute(settings.id));
         self.last_check = Some(Instant::now());
 
@@ -84,6 +95,12 @@ impl YaakUpdater {
         let result = match update_check_result? {
             None => false,
             Some(update) => {
+                // The user may have switched to Manual while the request was in flight.
+                if update_trigger == UpdateTrigger::Background
+                    && !window.db().get_settings().automatic_updates_enabled()
+                {
+                    return Ok(false);
+                }
                 let install = update_install_method(&update);
                 token.offer(window, update, update_trigger, auto_download, install);
                 true
@@ -91,25 +108,6 @@ impl YaakUpdater {
         };
 
         Ok(result)
-    }
-    pub async fn maybe_check<R: Runtime>(
-        &mut self,
-        window: &WebviewWindow<R>,
-        auto_download: bool,
-        mode: UpdateMode,
-    ) -> Result<bool> {
-        if let Some(i) = self.last_check
-            && i.elapsed() < mode.check_interval()
-        {
-            return Ok(false);
-        }
-
-        // Don't check if development (can still with manual user trigger)
-        if is_dev() {
-            return Ok(false);
-        }
-
-        self.check_now(window, mode, auto_download, UpdateTrigger::Background).await
     }
 }
 

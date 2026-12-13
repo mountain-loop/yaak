@@ -39,6 +39,28 @@ use yaak_tauri_utils::window::WorkspaceWindowTrait;
 use yaak_templates::{RenderErrorBehavior, RenderOptions};
 use yaak_window::window::{CreateWindowConfig, create_window};
 
+// A plugin can render a saved request from another workspace. Never mix
+// that request's headers with the active window's workspace or variables.
+fn render_scope<'a>(
+    request_workspace: &'a str,
+    window_workspace: &'a str,
+    active: Option<yaak_models::models::Environment>,
+) -> (&'a str, Option<String>) {
+    let workspace = if request_workspace.is_empty() { window_workspace } else { request_workspace };
+    (workspace, active.filter(|e| e.workspace_id == workspace).map(|e| e.id))
+}
+
+#[test]
+fn plugin_render_uses_the_saved_workspace() {
+    let active = yaak_models::models::Environment {
+        workspace_id: "open".into(),
+        id: "active".into(),
+        ..Default::default()
+    };
+    assert_eq!(render_scope("saved", "open", Some(active.clone())), ("saved", None));
+    assert_eq!(render_scope("", "open", Some(active)), ("open", Some("active".into())));
+}
+
 pub(crate) async fn handle_plugin_event<R: Runtime>(
     app_handle: &AppHandle<R>,
     event: &InternalEvent,
@@ -199,9 +221,13 @@ async fn handle_host_plugin_request<R: Runtime>(
 
             let workspace =
                 workspace_from_window(&window).expect("Failed to get workspace_id from window URL");
-            let environment_id = environment_from_window(&window).map(|e| e.id);
-            let environment_chain = window.db().resolve_environments(
+            let (workspace_id, environment_id) = render_scope(
+                &req.grpc_request.workspace_id,
                 &workspace.id,
+                environment_from_window(&window),
+            );
+            let environment_chain = window.db().resolve_environments(
+                workspace_id,
                 req.grpc_request.folder_id.as_deref(),
                 environment_id.as_deref(),
             )?;
@@ -214,8 +240,16 @@ async fn handle_host_plugin_request<R: Runtime>(
                 req.purpose.clone(),
             );
             let opt = RenderOptions { error_behavior: RenderErrorBehavior::Throw };
+            let headers = if req.grpc_request.id.is_empty() {
+                Default::default()
+            } else {
+                window
+                    .db()
+                    .inherited_headers(workspace_id, req.grpc_request.folder_id.as_deref())?
+            };
             let grpc_request =
-                render_grpc_request(&req.grpc_request, environment_chain, &cb, &opt).await?;
+                render_grpc_request(&req.grpc_request, environment_chain, headers, &cb, &opt)
+                    .await?;
             Ok(Some(InternalEventPayload::RenderGrpcRequestResponse(RenderGrpcRequestResponse {
                 grpc_request,
             })))
@@ -225,9 +259,13 @@ async fn handle_host_plugin_request<R: Runtime>(
 
             let workspace =
                 workspace_from_window(&window).expect("Failed to get workspace_id from window URL");
-            let environment_id = environment_from_window(&window).map(|e| e.id);
-            let environment_chain = window.db().resolve_environments(
+            let (workspace_id, environment_id) = render_scope(
+                &req.http_request.workspace_id,
                 &workspace.id,
+                environment_from_window(&window),
+            );
+            let environment_chain = window.db().resolve_environments(
+                workspace_id,
                 req.http_request.folder_id.as_deref(),
                 environment_id.as_deref(),
             )?;
@@ -240,8 +278,23 @@ async fn handle_host_plugin_request<R: Runtime>(
                 req.purpose.clone(),
             );
             let opt = &RenderOptions { error_behavior: RenderErrorBehavior::Throw };
-            let http_request =
-                render_http_request(&req.http_request, environment_chain, &cb, opt).await?;
+            let inherited = window.db().inherited_http_query_parameters(&req.http_request)?;
+            let headers = if req.http_request.id.is_empty() {
+                Default::default()
+            } else {
+                window
+                    .db()
+                    .inherited_headers(workspace_id, req.http_request.folder_id.as_deref())?
+            };
+            let http_request = render_http_request(
+                &req.http_request,
+                environment_chain,
+                headers,
+                inherited,
+                &cb,
+                opt,
+            )
+            .await?;
             Ok(Some(InternalEventPayload::RenderHttpRequestResponse(RenderHttpRequestResponse {
                 http_request,
             })))
@@ -285,6 +338,7 @@ async fn handle_host_plugin_request<R: Runtime>(
                 &window,
                 req.http_request.clone(),
                 req.environment_id.as_deref(),
+                req.headers_rendered.clone(),
                 plugin_context,
             )
             .await?;
@@ -442,6 +496,7 @@ pub(crate) async fn send_http_request_in_window<R: Runtime>(
     window: &WebviewWindow<R>,
     mut http_request: HttpRequest,
     environment_id: Option<&str>,
+    headers_rendered: Option<Vec<bool>>,
     plugin_context: &yaak_plugins::events::PluginContext,
 ) -> Result<SentHttpRequest> {
     let workspace =
@@ -494,6 +549,8 @@ pub(crate) async fn send_http_request_in_window<R: Runtime>(
         cookie_jar,
         &tokio::sync::watch::channel(false).1,
         plugin_context,
+        !http_request.id.is_empty(),
+        headers_rendered,
     )
     .await
 }

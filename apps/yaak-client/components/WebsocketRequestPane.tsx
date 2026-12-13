@@ -18,6 +18,8 @@ import { useAuthTab } from "../hooks/useAuthTab";
 import { useCancelHttpResponse } from "../hooks/useCancelHttpResponse";
 import { useHeadersTab } from "../hooks/useHeadersTab";
 import { useInheritedHeaders } from "../hooks/useInheritedHeaders";
+import { useInheritedQueryParameters } from "../hooks/useInheritedQueryParameters";
+import { useModelAncestors } from "../hooks/useModelAncestors";
 import { usePinnedHttpResponse } from "../hooks/usePinnedHttpResponse";
 import { activeWebsocketConnectionAtom } from "../hooks/usePinnedWebsocketConnection";
 import { useRequestEditor, useRequestEditorEvent } from "../hooks/useRequestEditor";
@@ -70,6 +72,8 @@ export function WebsocketRequestPane({ style, fullHeight, className, activeReque
   const authTab = useAuthTab(TAB_AUTH, activeRequest);
   const headersTab = useHeadersTab(TAB_HEADERS, activeRequest);
   const inheritedHeaders = useInheritedHeaders(activeRequest);
+  const ancestors = useModelAncestors(activeRequest);
+  const inherited = useInheritedQueryParameters(activeRequest, ancestors);
   const numSettingsOverrides = countOverriddenSettings(activeRequest);
 
   // Listen for event to focus the params tab (e.g., when clicking a :param in the URL)
@@ -119,7 +123,7 @@ export function WebsocketRequestPane({ style, fullHeight, className, activeReque
       } as TabItem,
       {
         value: TAB_PARAMS,
-        rightSlot: <CountBadge count={urlParameterPairs.length} />,
+        rightSlot: <CountBadge count={urlParameterPairs.length + inherited.length} />,
         label: "Params",
       },
       ...headersTab,
@@ -135,7 +139,14 @@ export function WebsocketRequestPane({ style, fullHeight, className, activeReque
         rightSlot: hasDescription && <CountBadge count={true} />,
       },
     ];
-  }, [authTab, hasDescription, headersTab, numSettingsOverrides, urlParameterPairs.length]);
+  }, [
+    authTab,
+    hasDescription,
+    headersTab,
+    inherited.length,
+    numSettingsOverrides,
+    urlParameterPairs.length,
+  ]);
 
   const { activeResponse } = usePinnedHttpResponse(activeRequestId);
   const { mutate: cancelResponse } = useCancelHttpResponse(activeResponse?.id ?? null);
@@ -261,6 +272,8 @@ export function WebsocketRequestPane({ style, fullHeight, className, activeReque
             </TabContent>
             <TabContent value={TAB_PARAMS}>
               <UrlParametersEditor
+                model={activeRequest}
+                inherited={inherited}
                 stateKey={`params.${activeRequest.id}`}
                 forceUpdateKey={forceUpdateKey + urlParametersKey}
                 pairs={urlParameterPairs}

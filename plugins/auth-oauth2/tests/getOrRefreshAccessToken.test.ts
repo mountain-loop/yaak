@@ -75,6 +75,18 @@ async function seedToken(ctx: never) {
   });
 }
 
+test("refreshes with the client ID and no empty client secret", async () => {
+  const { ctx, sent } = createMockContext();
+  await seedToken(ctx);
+
+  await getOrRefreshAccessToken(ctx, tokenArgs, { ...refreshArgs, clientSecret: "" });
+
+  const form = sent[0]!.body?.form;
+  expect(form).toContainEqual({ name: "refresh_token", value: "refresh-123" });
+  expect(form).toContainEqual({ name: "client_id", value: refreshArgs.clientId });
+  expect(form).not.toContainEqual(expect.objectContaining({ name: "client_secret" }));
+});
+
 describe("getOrRefreshAccessToken custom parameters", () => {
   test("sends custom headers and body params with the refresh request", async () => {
     const { ctx, sent } = createMockContext();

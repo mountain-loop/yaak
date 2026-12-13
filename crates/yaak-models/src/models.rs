@@ -528,6 +528,7 @@ impl Default for Workspace {
             authentication_type: None,
             description: String::new(),
             headers: Vec::new(),
+            url_parameters: Vec::new(),
             name: String::new(),
             encryption_key_challenge: None,
             setting_validate_certificates: true,
@@ -558,6 +559,7 @@ pub struct Workspace {
     pub authentication_type: Option<String>,
     pub description: String,
     pub headers: Vec<HttpRequestHeader>,
+    pub url_parameters: Vec<HttpUrlParameter>,
     pub name: String,
     pub encryption_key_challenge: Option<String>,
 
@@ -606,6 +608,7 @@ impl UpsertModelInfo for Workspace {
             (Authentication, serde_json::to_string(&self.authentication)?.into()),
             (AuthenticationType, self.authentication_type.into()),
             (Headers, serde_json::to_string(&self.headers)?.into()),
+            (UrlParameters, serde_json::to_string(&self.url_parameters)?.into()),
             (Description, self.description.into()),
             (EncryptionKeyChallenge, self.encryption_key_challenge.into()),
             (SettingFollowRedirects, self.setting_follow_redirects.into()),
@@ -626,6 +629,7 @@ impl UpsertModelInfo for Workspace {
             WorkspaceIden::Authentication,
             WorkspaceIden::AuthenticationType,
             WorkspaceIden::Headers,
+            WorkspaceIden::UrlParameters,
             WorkspaceIden::Description,
             WorkspaceIden::EncryptionKeyChallenge,
             WorkspaceIden::SettingRequestTimeout,
@@ -644,6 +648,7 @@ impl UpsertModelInfo for Workspace {
         Self: Sized,
     {
         let headers: String = row.get("headers")?;
+        let url_parameters: String = row.get("url_parameters")?;
         let authentication: String = row.get("authentication")?;
         let setting_dns_overrides: String = row.get("setting_dns_overrides")?;
         let setting_http_version: String = row.get("setting_http_version")?;
@@ -656,6 +661,7 @@ impl UpsertModelInfo for Workspace {
             description: row.get("description")?,
             encryption_key_challenge: row.get("encryption_key_challenge")?,
             headers: serde_json::from_str(&headers).unwrap_or_default(),
+            url_parameters: serde_json::from_str(&url_parameters).unwrap_or_default(),
             authentication: serde_json::from_str(&authentication).unwrap_or_default(),
             authentication_type: row.get("authentication_type")?,
             setting_follow_redirects: row.get("setting_follow_redirects")?,
@@ -1126,6 +1132,7 @@ impl Default for Folder {
             authentication_type: None,
             description: String::new(),
             headers: Vec::new(),
+            url_parameters: Vec::new(),
             name: String::new(),
             sort_priority: 0.0,
             setting_send_cookies: InheritedBoolSetting::default(),
@@ -1160,6 +1167,7 @@ pub struct Folder {
     pub authentication_type: Option<String>,
     pub description: String,
     pub headers: Vec<HttpRequestHeader>,
+    pub url_parameters: Vec<HttpUrlParameter>,
     pub name: String,
     pub sort_priority: f64,
     pub setting_send_cookies: InheritedBoolSetting,
@@ -1205,6 +1213,7 @@ impl UpsertModelInfo for Folder {
             (Authentication, serde_json::to_string(&self.authentication)?.into()),
             (AuthenticationType, self.authentication_type.into()),
             (Headers, serde_json::to_string(&self.headers)?.into()),
+            (UrlParameters, serde_json::to_string(&self.url_parameters)?.into()),
             (Description, self.description.into()),
             (Name, self.name.trim().into()),
             (SortPriority, self.sort_priority.into()),
@@ -1231,6 +1240,7 @@ impl UpsertModelInfo for Folder {
             FolderIden::Authentication,
             FolderIden::AuthenticationType,
             FolderIden::Headers,
+            FolderIden::UrlParameters,
             FolderIden::Description,
             FolderIden::FolderId,
             FolderIden::SortPriority,
@@ -1249,6 +1259,7 @@ impl UpsertModelInfo for Folder {
         Self: Sized,
     {
         let headers: String = row.get("headers")?;
+        let url_parameters: String = row.get("url_parameters")?;
         let authentication: String = row.get("authentication")?;
         let setting_send_cookies: String = row.get("setting_send_cookies")?;
         let setting_store_cookies: String = row.get("setting_store_cookies")?;
@@ -1268,6 +1279,7 @@ impl UpsertModelInfo for Folder {
             name: row.get("name")?,
             description: row.get("description")?,
             headers: serde_json::from_str(&headers).unwrap_or_default(),
+            url_parameters: serde_json::from_str(&url_parameters).unwrap_or_default(),
             authentication_type: row.get("authentication_type")?,
             authentication: serde_json::from_str(&authentication).unwrap_or_default(),
             setting_send_cookies: serde_json::from_str(&setting_send_cookies).unwrap_or_default(),

@@ -45,7 +45,7 @@ vi.mock("@yaakapp-internal/ui", () => ({
 }));
 vi.mock("../hooks/useAuthTab", () => ({ useAuthTab: () => [] }));
 vi.mock("../hooks/useHeadersTab", () => ({ useHeadersTab: () => [] }));
-vi.mock("../hooks/useInheritedHeaders", () => ({ useInheritedHeaders: () => [] }));
+vi.mock("../hooks/useInheritedHeaders", () => ({ useInheritedHeaders: () => undefined }));
 vi.mock("../lib/deleteModelWithConfirm", () => ({
   deleteModelWithConfirm: mocks.deleteModelWithConfirm,
 }));
@@ -78,6 +78,7 @@ vi.mock("./core/Tabs/Tabs", () => ({
 }));
 vi.mock("./DnsOverridesEditor", () => ({ DnsOverridesEditor: () => null }));
 vi.mock("./HeadersEditor", () => ({ HeadersEditor: () => null }));
+vi.mock("./UrlParameterEditor", () => ({ UrlParametersEditor: () => null }));
 vi.mock("./HttpAuthenticationEditor", () => ({ HttpAuthenticationEditor: () => null }));
 vi.mock("./MarkdownEditor", () => ({ MarkdownEditor: () => null }));
 vi.mock("./ModelSettingsEditor", () => ({ ModelSettingsEditor: () => null }));

@@ -4,7 +4,6 @@
 use crate::PluginContextExt;
 use crate::error::Result;
 use crate::models_ext::QueryManagerExt;
-use http::HeaderMap;
 use log::{debug, info, warn};
 use std::str::FromStr;
 use std::sync::Arc;
@@ -77,24 +76,23 @@ async fn send_websocket_message<R: Runtime>(
         unrendered_request.folder_id.as_deref(),
         environment_id,
     )?;
-    let (resolved_request, _auth_context_id) =
-        resolve_websocket_request(&window.db(), &unrendered_request)?;
+    // Sending a message on an open socket must not run handshake templates again.
+    let request = unrendered_request;
     let plugin_manager = Arc::new(crate::plugins_ext::plugin_manager(app_handle).await?);
     let encryption_manager = Arc::new((*app_handle.state::<EncryptionManager>()).clone());
-    let request = render_websocket_request(
-        &resolved_request,
-        environment_chain,
+    let message = yaak_templates::parse_and_render(
+        &request.message,
+        &yaak_models::render::make_vars_hashmap(environment_chain),
         &PluginTemplateCallback::new(
             plugin_manager,
             encryption_manager,
             &window.plugin_context(),
             RenderPurpose::Send,
         ),
-        &RenderOptions { error_behavior: RenderErrorBehavior::Throw },
+        &RenderOptions::throw(),
     )
     .await?;
-
-    let message = maybe_strip_json_comments(&request.message);
+    let message = maybe_strip_json_comments(&message);
 
     let mut ws_manager = ws_manager.lock().await;
     ws_manager.send(&connection.id, Message::Text(message.clone().into())).await?;
@@ -160,9 +158,18 @@ pub async fn cmd_ws_connect<R: Runtime>(
         resolve_websocket_request(&window.db(), &unrendered_request)?;
     let plugin_manager = Arc::new(crate::plugins_ext::plugin_manager(&app_handle).await?);
     let encryption_manager = Arc::new((*app_handle.state::<EncryptionManager>()).clone());
+    let inherited = window.db().inherited_query_parameters(
+        &resolved_request.workspace_id,
+        resolved_request.folder_id.as_deref(),
+    )?;
+    let headers = window
+        .db()
+        .inherited_headers(&resolved_request.workspace_id, resolved_request.folder_id.as_deref())?;
     let request = render_websocket_request(
         &resolved_request,
         environment_chain,
+        headers,
+        inherited,
         &PluginTemplateCallback::new(
             plugin_manager.clone(),
             encryption_manager.clone(),
@@ -211,22 +218,7 @@ pub async fn cmd_ws_connect<R: Runtime>(
         }
     };
 
-    let mut headers = HeaderMap::new();
-
-    for h in request.headers.clone() {
-        if h.name.is_empty() && h.value.is_empty() {
-            continue;
-        }
-
-        if !h.enabled {
-            continue;
-        }
-
-        headers.insert(
-            http::HeaderName::from_str(&h.name).unwrap(),
-            HeaderValue::from_str(&h.value).unwrap(),
-        );
-    }
+    let mut headers = yaak_ws::request_headers(&request.headers)?;
 
     match request.authentication_type {
         None => {

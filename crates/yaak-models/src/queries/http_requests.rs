@@ -1,9 +1,9 @@
-use super::{conflict_free_name, merge_headers};
+use super::conflict_free_name;
 use crate::client_db::{ClientDb, WriteDb};
 use crate::error::Result;
 use crate::models::{
-    AnyModel, Folder, FolderIden, HttpRequest, HttpRequestHeader, HttpRequestIden,
-    ResolvedHttpRequestSettings, ResolvedSetting,
+    AnyModel, Folder, FolderIden, HttpRequest, HttpRequestIden, ResolvedHttpRequestSettings,
+    ResolvedSetting,
 };
 use crate::util::UpdateSource;
 use serde_json::Value;
@@ -33,26 +33,6 @@ impl<'a> ClientDb<'a> {
 
         let workspace = self.get_workspace(&http_request.workspace_id)?;
         Ok(self.resolve_auth_for_workspace(&workspace))
-    }
-
-    pub fn resolve_headers_for_http_request(
-        &self,
-        http_request: &HttpRequest,
-    ) -> Result<Vec<HttpRequestHeader>> {
-        // Resolved headers should be from furthest to closest ancestor, to override logically.
-        let mut headers = Vec::new();
-
-        if let Some(folder_id) = http_request.folder_id.clone() {
-            let parent_folder = self.get_folder(&folder_id)?;
-            let mut folder_headers = self.resolve_headers_for_folder(&parent_folder)?;
-            headers.append(&mut folder_headers);
-        } else {
-            let workspace = self.get_workspace(&http_request.workspace_id)?;
-            let mut workspace_headers = self.resolve_headers_for_workspace(&workspace);
-            headers.append(&mut workspace_headers);
-        }
-
-        Ok(merge_headers(headers, http_request.headers.clone()))
     }
 
     pub fn resolve_settings_for_http_request(
@@ -187,47 +167,8 @@ impl<'a> WriteDb<'a> {
 #[cfg(test)]
 mod tests {
     use crate::init_in_memory;
-    use crate::models::{
-        Folder, HttpRequest, HttpRequestHeader, HttpVersion, InheritedHttpVersionSetting, Workspace,
-    };
+    use crate::models::{Folder, HttpRequest, HttpVersion, InheritedHttpVersionSetting, Workspace};
     use crate::util::UpdateSource;
-
-    #[test]
-    fn request_resolution_preserves_duplicate_request_headers() {
-        let (query_manager, _blob_manager, _rx) = init_in_memory().expect("Failed to init DB");
-        let workspace = query_manager
-            .with_tx(|tx| tx.upsert_workspace(&Workspace::default(), &UpdateSource::Background))
-            .expect("Failed to create workspace");
-        let db = query_manager.connect();
-        let request = HttpRequest {
-            workspace_id: workspace.id,
-            headers: vec![
-                HttpRequestHeader {
-                    name: "Cookie".to_string(),
-                    value: "required=1".to_string(),
-                    ..Default::default()
-                },
-                HttpRequestHeader {
-                    enabled: false,
-                    name: "Cookie".to_string(),
-                    value: "optional=1".to_string(),
-                    ..Default::default()
-                },
-            ],
-            ..Default::default()
-        };
-
-        let resolved = db.resolve_headers_for_http_request(&request).expect("Failed to resolve");
-        let cookies = resolved
-            .iter()
-            .filter(|header| header.name.eq_ignore_ascii_case("cookie"))
-            .collect::<Vec<_>>();
-
-        assert_eq!(cookies.len(), 2);
-        assert_eq!(cookies[0].value, "required=1");
-        assert_eq!(cookies[1].value, "optional=1");
-        assert!(!cookies[1].enabled);
-    }
 
     #[test]
     fn http_version_resolves_through_the_inheritance_chain() {

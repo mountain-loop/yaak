@@ -7,7 +7,6 @@ use hyper_rustls::HttpsConnector;
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use log::debug;
-use std::collections::BTreeMap;
 use tokio_stream::StreamExt;
 use tonic::Request;
 use tonic::body::Body;
@@ -55,7 +54,7 @@ impl AutoReflectionClient {
     pub async fn send_reflection_request(
         &mut self,
         message: MessageRequest,
-        metadata: &BTreeMap<String, String>,
+        metadata: &[(String, String)],
     ) -> Result<MessageResponse> {
         let reflection_request = ServerReflectionRequest {
             host: "".into(), // Doesn't matter
@@ -120,6 +119,40 @@ impl AutoReflectionClient {
             .ok_or(GenericError("No reflection response".to_string()))
         }
     }
+}
+
+#[tokio::test]
+async fn reflection_sends_repeated_metadata_in_order() {
+    use tonic::service::interceptor::InterceptedService;
+    use tonic::transport::{Server, server::TcpIncoming};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let uri = format!("http://{}", listener.local_addr().unwrap()).parse().unwrap();
+    let service = tonic_reflection::server::Builder::configure().build_v1().unwrap();
+    let service = InterceptedService::new(service, |req: Request<()>| {
+        for key in ["x-test", "x-mixed"] {
+            let values =
+                req.metadata().get_all(key).iter().map(|v| v.to_str().unwrap()).collect::<Vec<_>>();
+            assert_eq!(values, ["one", "two"]);
+        }
+        Ok(req)
+    });
+    let server =
+        tokio::spawn(Server::builder().serve_with_incoming(service, TcpIncoming::from(listener)));
+    let mut client = AutoReflectionClient::new(&uri, true, None, 1 << 20).unwrap();
+    client
+        .send_reflection_request(
+            MessageRequest::ListServices(String::new()),
+            &[
+                ("x-test".into(), "one".into()),
+                ("x-test".into(), "two".into()),
+                ("X-Mixed".into(), "one".into()),
+                ("x-mixed".into(), "two".into()),
+            ],
+        )
+        .await
+        .unwrap();
+    server.abort();
 }
 
 fn to_v1_msg_response(
