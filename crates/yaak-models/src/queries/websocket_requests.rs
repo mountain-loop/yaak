@@ -150,6 +150,7 @@ impl<'a> WriteDb<'a> {
     ) -> Result<WebsocketRequest> {
         let request = self.upsert(websocket_request, source)?;
         self.move_model_versions_to_workspace(&request.id, &request.workspace_id)?;
+        self.settle_return_point(&request.id, &request)?;
         Ok(request)
     }
 }

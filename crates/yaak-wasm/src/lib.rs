@@ -378,7 +378,7 @@ fn dispatch(
             let req: VersionIdReq = from_js(payload)?;
             let (restored, rescue) = host
                 .queries
-                .with_tx(|tx| tx.restore_request_version(&req.version_id, source))
+                .with_tx(|tx| tx.load_request_version(&req.version_id, source))
                 .map_err(js_error)?;
             // The shape of `RestoredRequestVersion`, which the desktop returns
             to_json(serde_json::json!({
@@ -394,6 +394,31 @@ fn dispatch(
                 .with_tx(|tx| tx.duplicate_request_version(&req.version_id, source))
                 .map_err(js_error)?;
             to_json(copy.id().to_string())
+        }
+
+        "models_request_return_point" => {
+            let req: RequestIdReq = from_js(payload)?;
+            let db = host.queries.connect();
+            let comparison = match db.get_return_point(&req.request_id) {
+                None => None,
+                Some(version) => {
+                    let request = db.get_any_request(&version.model_id).map_err(js_error)?;
+                    let current_document = version_document(&request.to_value().map_err(js_error)?)
+                        .map_err(js_error)?;
+                    let differs = !db.request_matches_version(&version).map_err(js_error)?;
+                    Some(RequestVersionComparison { version, current_document, differs })
+                }
+            };
+            to_json(comparison)
+        }
+
+        "models_back_to_return_point" => {
+            let req: RequestIdReq = from_js(payload)?;
+            let restored = host
+                .queries
+                .with_tx(|tx| tx.back_to_return_point(&req.request_id, source))
+                .map_err(js_error)?;
+            to_json(restored.map(AnyModel::from))
         }
 
         "models_get_settings" => to_json(host.queries.connect().get_settings()),

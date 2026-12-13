@@ -899,6 +899,20 @@ async fn models_duplicate_request_version<R: Runtime>(
     Ok(yaak_commands::models::models_duplicate_request_version(ctx, req).await?)
 }
 
+async fn models_request_return_point<R: Runtime>(
+    ctx: ClientCtx<R>,
+    req: ModelsRequestReturnPointReq,
+) -> Result<Option<RequestVersionComparison>> {
+    Ok(yaak_commands::models::models_request_return_point(ctx, req).await?)
+}
+
+async fn models_back_to_return_point<R: Runtime>(
+    ctx: ClientCtx<R>,
+    req: ModelsBackToReturnPointReq,
+) -> Result<Option<yaak_models::models::AnyModel>> {
+    Ok(yaak_commands::models::models_back_to_return_point(ctx, req).await?)
+}
+
 async fn models_websocket_events<R: Runtime>(
     ctx: ClientCtx<R>,
     req: ModelsWebsocketEventsReq,

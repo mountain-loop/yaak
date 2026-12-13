@@ -1,71 +1,68 @@
-import type { ModelPayload } from "@yaakapp-internal/models";
-import { useKeyValue } from "../hooks/useKeyValue";
-import { getKeyValue, setKeyValue } from "./keyValueStore";
+import { useQuery } from "@tanstack/react-query";
+import type { ModelPayload, RequestVersionComparison } from "@yaakapp-internal/models";
+import { queryClient } from "./queryClient";
+import { rpc } from "./rpc";
 
 /**
  * Where "Back to current request" goes.
  *
- * Loading an older request's content saves what the request held first — the
- * restore's rescue version — and that version is the return point. One per
- * request, stored as a key value so it outlives a restart. Loading again keeps
- * the first one: going back should land on the request as it was before any
- * of this started, not on the previous detour.
+ * The backend owns it: Load saves what the request held as its return point,
+ * and the backend lets it go on Back, on any send (the CLI's included, app
+ * open or not), when the request reaches that content again, and when the
+ * request is deleted. All a client does is ask for it, and ask again when a
+ * write touches the request.
  */
-const NAMESPACE = "global";
-
-function returnPointKey(requestId: string) {
+function queryKey(requestId: string | null) {
   return ["request_return_point", requestId];
 }
 
-export function getReturnPoint(requestId: string): string | null {
-  return getKeyValue<string | null>({
-    namespace: NAMESPACE,
-    key: returnPointKey(requestId),
-    fallback: null,
+/** The request's return point next to the live request, or null when there is none. */
+export function useReturnPoint(requestId: string | null): RequestVersionComparison | null {
+  const { data } = useQuery({
+    queryKey: queryKey(requestId),
+    enabled: requestId != null,
+    queryFn: () =>
+      rpc<RequestVersionComparison | null>("models_request_return_point", {
+        requestId: requestId!,
+      }),
   });
-}
-
-export function setReturnPoint(requestId: string, versionId: string | null): Promise<void> {
-  return setKeyValue<string | null>({
-    namespace: NAMESPACE,
-    key: returnPointKey(requestId),
-    value: versionId,
-  });
-}
-
-export function useReturnPoint(requestId: string | null): string | null {
-  const { value } = useKeyValue<string | null>({
-    namespace: NAMESPACE,
-    key: returnPointKey(requestId ?? "n/a"),
-    fallback: null,
-  });
-  return requestId == null ? null : value;
+  return requestId == null ? null : (data ?? null);
 }
 
 /** What a send creates, one per send, each naming the request it sent */
 const SEND_MODELS = ["http_response", "grpc_connection", "websocket_connection"];
+const REQUEST_MODELS = ["http_request", "grpc_request", "websocket_request"];
 
-/** The requests a batch of writes shows being sent. */
-export function requestsSentIn(payloads: ModelPayload[]): string[] {
+/**
+ * The requests whose return point a batch of writes could have changed: the
+ * request itself written or deleted (Load, Back, an edit that reaches the saved
+ * content), or a send of it starting. Covers writes from this window, other
+ * windows and other processes alike, so every open client stays in step.
+ */
+export function requestsTouchedBy(payloads: ModelPayload[]): string[] {
   const ids = new Set<string>();
   for (const payload of payloads) {
-    if (payload.change.type !== "upsert" || !payload.change.created) continue;
-    if (!SEND_MODELS.includes(payload.model.model)) continue;
-    const requestId = (payload.model as { requestId?: string }).requestId;
-    if (requestId) ids.add(requestId);
+    const model = payload.model as { model: string; id: string; requestId?: string };
+    if (REQUEST_MODELS.includes(model.model)) {
+      ids.add(model.id);
+    } else if (
+      SEND_MODELS.includes(model.model) &&
+      payload.change.type === "upsert" &&
+      payload.change.created &&
+      model.requestId
+    ) {
+      ids.add(model.requestId);
+    }
   }
   return Array.from(ids);
 }
 
-/**
- * A send settles which request is current, so it ends the way back: what was
- * sent is now the request, whichever content it came from.
- */
-export function clearReturnPointsOnSend(payloads: ModelPayload[]) {
-  for (const requestId of requestsSentIn(payloads)) {
-    if (getReturnPoint(requestId) == null) continue;
-    setReturnPoint(requestId, null).catch((err: unknown) => {
-      console.warn("Failed to clear request return point", err);
-    });
+export function refreshReturnPoints(payloads: ModelPayload[]) {
+  for (const requestId of requestsTouchedBy(payloads)) {
+    refreshReturnPoint(requestId);
   }
+}
+
+export function refreshReturnPoint(requestId: string) {
+  void queryClient.invalidateQueries({ queryKey: queryKey(requestId) });
 }

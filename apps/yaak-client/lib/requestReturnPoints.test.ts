@@ -1,76 +1,72 @@
 import type { ModelPayload } from "@yaakapp-internal/models";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 
-const mocks = vi.hoisted(() => ({
-  values: new Map<string, unknown>(),
-  setKeyValue: vi.fn(),
-}));
+const mocks = vi.hoisted(() => ({ invalidateQueries: vi.fn() }));
 
-vi.mock("../hooks/useKeyValue", () => ({ useKeyValue: vi.fn() }));
-vi.mock("./keyValueStore", () => ({
-  getKeyValue: ({ key, fallback }: { key: string[]; fallback: unknown }) =>
-    mocks.values.has(key.join("::")) ? mocks.values.get(key.join("::")) : fallback,
-  setKeyValue: mocks.setKeyValue,
+vi.mock("./queryClient", () => ({
+  queryClient: { invalidateQueries: mocks.invalidateQueries },
 }));
+vi.mock("./rpc", () => ({ rpc: vi.fn() }));
 
-function created(model: string, requestId: string): ModelPayload {
-  return {
-    model: { model, id: `${model}_x`, requestId },
-    updateSource: { type: "background" },
-    change: { type: "upsert", created: true },
-  } as unknown as ModelPayload;
+function payload(
+  model: Record<string, unknown>,
+  change: ModelPayload["change"],
+  updateSource: ModelPayload["updateSource"] = { type: "background" },
+): ModelPayload {
+  return { model, updateSource, change } as unknown as ModelPayload;
 }
 
-describe("return points", () => {
-  beforeEach(() => {
-    mocks.values = new Map();
-    mocks.setKeyValue.mockReset();
-    mocks.setKeyValue.mockImplementation(
-      async ({ key, value }: { key: string[]; value: unknown }) => {
-        mocks.values.set(key.join("::"), value);
-      },
-    );
-  });
+const created = { type: "upsert", created: true } as const;
+const updated = { type: "upsert", created: false } as const;
 
-  test("a send clears the sent request's return point", async () => {
-    const { clearReturnPointsOnSend, getReturnPoint } = await import("./requestReturnPoints");
-    mocks.values.set("request_return_point::rq_1", "mv_rescue");
-    mocks.values.set("request_return_point::rq_2", "mv_other");
+describe("return point refresh", () => {
+  beforeEach(() => mocks.invalidateQueries.mockReset());
 
-    clearReturnPointsOnSend([created("http_response", "rq_1")]);
-
-    await vi.waitFor(() => expect(getReturnPoint("rq_1")).toBeNull());
-    expect(getReturnPoint("rq_2")).toBe("mv_other");
-  });
-
-  test("gRPC and WebSocket connections count as sends", async () => {
-    const { requestsSentIn } = await import("./requestReturnPoints");
+  test("a send of the request, from any window or process, refreshes its way back", async () => {
+    const { requestsTouchedBy } = await import("./requestReturnPoints");
     expect(
-      requestsSentIn([created("grpc_connection", "rq_g"), created("websocket_connection", "rq_w")]),
-    ).toEqual(["rq_g", "rq_w"]);
+      requestsTouchedBy([
+        // The CLI's send while the app is open arrives through the change poller
+        payload({ model: "http_response", id: "rs_1", requestId: "rq_http" }, created),
+        payload({ model: "grpc_connection", id: "gc_1", requestId: "rq_grpc" }, created),
+        payload({ model: "websocket_connection", id: "wc_1", requestId: "rq_ws" }, created),
+      ]),
+    ).toEqual(["rq_http", "rq_grpc", "rq_ws"]);
   });
 
-  test("a response update, an edit or a restore is not a send", async () => {
-    const { clearReturnPointsOnSend, requestsSentIn } = await import("./requestReturnPoints");
-    mocks.values.set("request_return_point::rq_1", "mv_rescue");
-    const updated = {
-      ...created("http_response", "rq_1"),
-      change: { type: "upsert", created: false },
-    } as ModelPayload;
-    const edited = {
-      model: { model: "http_request", id: "rq_1" },
-      updateSource: { type: "background" },
-      change: { type: "upsert", created: false },
-    } as unknown as ModelPayload;
-
-    expect(requestsSentIn([updated, edited])).toEqual([]);
-    clearReturnPointsOnSend([updated, edited]);
-    expect(mocks.setKeyValue).not.toHaveBeenCalled();
+  test("a write to the request itself refreshes it: Load, Back, or an edit reaching its saved content", async () => {
+    const { requestsTouchedBy } = await import("./requestReturnPoints");
+    expect(
+      requestsTouchedBy([
+        payload({ model: "http_request", id: "rq_1" }, updated, {
+          type: "window",
+          label: "other",
+        }),
+        payload({ model: "websocket_request", id: "rq_2" }, { type: "delete" }),
+      ]),
+    ).toEqual(["rq_1", "rq_2"]);
   });
 
-  test("a send with no return point writes nothing", async () => {
-    const { clearReturnPointsOnSend } = await import("./requestReturnPoints");
-    clearReturnPointsOnSend([created("http_response", "rq_1")]);
-    expect(mocks.setKeyValue).not.toHaveBeenCalled();
+  test("a response streaming in, or an unrelated model, refreshes nothing", async () => {
+    const { requestsTouchedBy } = await import("./requestReturnPoints");
+    expect(
+      requestsTouchedBy([
+        payload({ model: "http_response", id: "rs_1", requestId: "rq_1" }, updated),
+        payload({ model: "folder", id: "fl_1" }, updated),
+        payload({ model: "key_value", id: "kv_1" }, created),
+      ]),
+    ).toEqual([]);
+  });
+
+  test("each touched request's query is invalidated once", async () => {
+    const { refreshReturnPoints } = await import("./requestReturnPoints");
+    refreshReturnPoints([
+      payload({ model: "http_request", id: "rq_1" }, updated),
+      payload({ model: "http_response", id: "rs_1", requestId: "rq_1" }, created),
+    ]);
+    expect(mocks.invalidateQueries).toHaveBeenCalledTimes(1);
+    expect(mocks.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["request_return_point", "rq_1"],
+    });
   });
 });

@@ -73,17 +73,44 @@ pub async fn models_request_version<H: Host>(
     Ok(RequestVersionComparison { version, current_document, differs })
 }
 
-/// Returns the restored request, so the frontend can put it in its store
-/// without waiting for the change event to come back around, and the version
-/// of what it held before, so the frontend can offer a way back.
+/// "Load this request". Returns the restored request, so the frontend can put it
+/// in its store without waiting for the change event to come back around, and
+/// the version of what it held before. The backend keeps the way back itself.
 pub async fn models_restore_request_version<H: Host>(
     host: H,
     req: ModelsRestoreRequestVersionReq,
 ) -> Result<RestoredRequestVersion> {
     let source = host.update_source();
     let (restored, rescue) =
-        host.query_manager().with_tx(|tx| tx.restore_request_version(&req.version_id, &source))?;
+        host.query_manager().with_tx(|tx| tx.load_request_version(&req.version_id, &source))?;
     Ok(RestoredRequestVersion { request: restored.into(), rescue_version_id: rescue.id })
+}
+
+/// The request's return point next to the request as it is now, or nothing when
+/// there is no way back.
+pub async fn models_request_return_point<H: Host>(
+    host: H,
+    req: ModelsRequestReturnPointReq,
+) -> Result<Option<RequestVersionComparison>> {
+    let db = host.db();
+    let Some(version) = db.get_return_point(&req.request_id) else {
+        return Ok(None);
+    };
+    let current_document = version_document(&db.get_any_request(&version.model_id)?.to_value()?)?;
+    let differs = !db.request_matches_version(&version)?;
+    Ok(Some(RequestVersionComparison { version, current_document, differs }))
+}
+
+/// "Back to current request". Returns the restored request, or nothing when
+/// there was no way back.
+pub async fn models_back_to_return_point<H: Host>(
+    host: H,
+    req: ModelsBackToReturnPointReq,
+) -> Result<Option<AnyModel>> {
+    let source = host.update_source();
+    let restored =
+        host.query_manager().with_tx(|tx| tx.back_to_return_point(&req.request_id, &source))?;
+    Ok(restored.map(Into::into))
 }
 
 /// A new request beside the original with a version's content. Returns its id,

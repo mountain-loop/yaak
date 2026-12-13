@@ -262,6 +262,56 @@ fn top_level_send_folder_sends_http_requests_and_prints_summary() {
         .stdout(contains("Send summary: 1 succeeded, 0 failed"));
 }
 
+/// The app keeps a way back after Load. It outlives the app closing, and a send of the
+/// request from the CLI while the app is closed ends it, so the app finds no stale Back.
+#[test]
+fn a_cli_send_with_the_app_closed_ends_the_way_back() {
+    use yaak_models::models::ModelVersionReason;
+
+    let temp_dir = TempDir::new().expect("Failed to create temp dir");
+    let data_dir = temp_dir.path();
+    seed_workspace(data_dir, "wk_test");
+    let server = TestHttpServer::spawn_ok("sent from the cli");
+    let draft_url = format!("{}?draft=1", server.url);
+
+    // The app: send, edit to an unsent draft, load the sent request over it, then close
+    {
+        let app = query_manager(data_dir);
+        let source = &UpdateSource::Sync;
+        app.with_tx(|db| {
+            let request = db.upsert_http_request(
+                &HttpRequest {
+                    id: "rq_back".to_string(),
+                    workspace_id: "wk_test".to_string(),
+                    url: server.url.clone(),
+                    ..Default::default()
+                },
+                source,
+            )?;
+            let sent = db.snapshot_request_by_id(&request.id, ModelVersionReason::Send)?;
+            db.upsert_http_request(&HttpRequest { url: draft_url.clone(), ..request }, source)?;
+            db.load_request_version(&sent.id, source)
+        })
+        .expect("Failed to load an older request");
+    }
+
+    // Reopened, the draft is still the way back
+    let reopened = query_manager(data_dir).connect().get_return_point("rq_back");
+    let saved_url = reopened.expect("the way back must outlive a restart").document["url"].clone();
+    assert_eq!(saved_url, draft_url.as_str());
+
+    cli_cmd(data_dir)
+        .args(["send", "rq_back"])
+        .assert()
+        .success()
+        .stdout(contains("sent from the cli"));
+
+    assert!(
+        query_manager(data_dir).connect().get_return_point("rq_back").is_none(),
+        "a CLI send settles which content is current",
+    );
+}
+
 #[test]
 fn top_level_send_unknown_id_fails_with_clear_error() {
     let temp_dir = TempDir::new().expect("Failed to create temp dir");

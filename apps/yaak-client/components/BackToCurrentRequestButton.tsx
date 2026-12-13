@@ -1,15 +1,13 @@
 import { Icon } from "@yaakapp-internal/ui";
-import { useRequestVersion } from "../hooks/useRequestVersion";
 import { useReturnPoint } from "../lib/requestReturnPoints";
 import { backToReturnPoint } from "../lib/restoreRequestVersion";
 import { Button } from "./core/Button";
 
 /** Whether a request has a way back that would change it. */
 export function useCanGoBack(requestId: string | null): boolean {
-  const returnPoint = useReturnPoint(requestId);
-  const comparison = useRequestVersion(returnPoint, requestId);
-  // No way back to content the request already has
-  return comparison?.differs === true;
+  // The backend lets the return point go once the request reaches its content, so
+  // this guards only the moment before that write's refresh arrives
+  return useReturnPoint(requestId)?.differs === true;
 }
 
 /**

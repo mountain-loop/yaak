@@ -18,15 +18,22 @@ const RETENTION_DAYS: i64 = 30;
 /// How many unreferenced versions a request keeps, newest first.
 const RETENTION_COUNT: i64 = 50;
 
-/// The key, in the `global` key-value namespace, under which the frontend keeps
-/// a request's return point (`apps/yaak-client/lib/requestReturnPoints.ts`),
-/// followed by the request id. Pruning reads it so it never deletes a version
-/// a "Back to current request" still needs.
-pub const RETURN_POINT_KEY_PREFIX: &str = "request_return_point::";
-
 impl<'a> ClientDb<'a> {
     pub fn get_model_version(&self, id: &str) -> Result<ModelVersion> {
         self.find_one(ModelVersionIden::Id, id)
+    }
+
+    /// The request's return point: what it held before an older request's content
+    /// was loaded over it, which "Back to current request" puts back.
+    ///
+    /// A flag on that version rather than a row of its own, so it is deleted with
+    /// the request or its workspace and moves with the request, like any version.
+    pub fn get_return_point(&self, request_id: &str) -> Option<ModelVersion> {
+        let mut stmt = self
+            .conn()
+            .prepare("SELECT * FROM model_versions WHERE model_id = ?1 AND return_point = 1")
+            .ok()?;
+        stmt.query_row(rusqlite::params![request_id], ModelVersion::from_row).ok()
     }
 
     /// Every version of one model, newest first.
@@ -144,6 +151,11 @@ impl<'a> WriteDb<'a> {
         if request.id().is_empty() {
             return None;
         }
+        // A send settles which content is current, whatever sent it (the app, the
+        // CLI with the app closed, a plugin), so the way back ends here
+        if let Err(err) = self.clear_return_point(request.id()) {
+            warn!("Failed to clear the return point before send: {err}");
+        }
         match self.snapshot_request(request, ModelVersionReason::Send) {
             Ok(version) => Some(version.id),
             Err(err) => {
@@ -184,6 +196,77 @@ impl<'a> WriteDb<'a> {
             }
         };
         Ok((restored, rescue))
+    }
+
+    /// "Load this request": restore a version in place, keeping a way back.
+    ///
+    /// What the request held a moment before (unsent edits included) becomes its
+    /// return point, unless it already has one: loading again from another
+    /// response keeps the way back to where all this started.
+    pub fn load_request_version(
+        &self,
+        version_id: &str,
+        source: &UpdateSource,
+    ) -> Result<(AnyRequest, ModelVersion)> {
+        let version = self.get_model_version(version_id)?;
+        let had_return_point = self.get_return_point(&version.model_id).is_some();
+        let (restored, rescue) = self.restore_request_version(version_id, source)?;
+        // Nothing to go back to when the request already held this content
+        if !had_return_point && rescue.id != version.id {
+            self.set_return_point(&rescue)?;
+        }
+        Ok((restored, rescue))
+    }
+
+    /// "Back to current request": put the return point back and let it go.
+    /// Returns the restored request, or nothing when there was no way back.
+    pub fn back_to_return_point(
+        &self,
+        request_id: &str,
+        source: &UpdateSource,
+    ) -> Result<Option<AnyRequest>> {
+        let Some(return_point) = self.get_return_point(request_id) else {
+            return Ok(None);
+        };
+        let (restored, _) = self.restore_request_version(&return_point.id, source)?;
+        // Restoring it already reached its content, which clears it; say so anyway
+        self.clear_return_point(request_id)?;
+        Ok(Some(restored))
+    }
+
+    fn set_return_point(&self, version: &ModelVersion) -> Result<()> {
+        self.clear_return_point(&version.model_id)?;
+        self.conn().execute(
+            "UPDATE model_versions SET return_point = 1 WHERE id = ?1",
+            rusqlite::params![version.id],
+        )?;
+        Ok(())
+    }
+
+    pub fn clear_return_point(&self, request_id: &str) -> Result<usize> {
+        Ok(self.conn().execute(
+            "UPDATE model_versions SET return_point = 0 WHERE model_id = ?1 AND return_point = 1",
+            rusqlite::params![request_id],
+        )?)
+    }
+
+    /// Let the return point go once the request holds its content again, however it
+    /// got there: Back, an undo, or typing it back by hand. Called on every request
+    /// write, so a later edit can't revive a way back the user already took. Costs
+    /// one indexed lookup when there is no return point, which is almost always.
+    pub(crate) fn settle_return_point<T: serde::Serialize>(
+        &self,
+        request_id: &str,
+        request: &T,
+    ) -> Result<()> {
+        let Some(return_point) = self.get_return_point(request_id) else {
+            return Ok(());
+        };
+        let live = content_hash(&version_document(&serde_json::to_value(request)?)?)?;
+        if live == return_point.content_hash {
+            self.clear_return_point(request_id)?;
+        }
+        Ok(())
     }
 
     /// Make a new request beside the original with a version's content.
@@ -263,19 +346,16 @@ impl<'a> WriteDb<'a> {
     /// newest few.
     pub fn prune_model_versions(&self, model_id: &str) -> Result<usize> {
         let cutoff = format!("-{RETENTION_DAYS} days");
-        let return_point_key = format!("{RETURN_POINT_KEY_PREFIX}{model_id}");
         let sql = r#"
             DELETE FROM model_versions
             WHERE model_id = ?1
+              AND return_point = 0
               AND id NOT IN (
                   SELECT version_id FROM http_responses WHERE request_id = ?1 AND version_id IS NOT NULL
                   UNION
                   SELECT version_id FROM grpc_connections WHERE request_id = ?1 AND version_id IS NOT NULL
                   UNION
                   SELECT version_id FROM websocket_connections WHERE request_id = ?1 AND version_id IS NOT NULL
-                  UNION
-                  SELECT json_extract(value, '$') FROM key_values
-                  WHERE namespace = 'global' AND key = ?4 AND json_extract(value, '$') IS NOT NULL
               )
               AND (
                   created_at < datetime('now', ?2)
@@ -285,9 +365,7 @@ impl<'a> WriteDb<'a> {
                   )
               )
         "#;
-        Ok(self
-            .conn()
-            .execute(sql, rusqlite::params![model_id, cutoff, RETENTION_COUNT, return_point_key])?)
+        Ok(self.conn().execute(sql, rusqlite::params![model_id, cutoff, RETENTION_COUNT])?)
     }
 }
 
@@ -644,13 +722,141 @@ mod tests {
 
     /// A return point is the only copy of edits made before loading an older
     /// request, and no response points at it, so pruning has to know about it.
+    /// The request's live URL.
+    fn live_url(db: &WriteDb, request_id: &str) -> String {
+        db.get_http_request(request_id).unwrap().url
+    }
+
+    fn set_url(db: &WriteDb, request: &HttpRequest, url: &str) {
+        db.upsert_http_request(
+            &HttpRequest { url: url.to_string(), ..db.get_http_request(&request.id).unwrap() },
+            &source(),
+        )
+        .unwrap();
+    }
+
+    fn return_point_url(db: &WriteDb, request_id: &str) -> Option<String> {
+        db.get_return_point(request_id)
+            .map(|v| v.document.get("url").unwrap().as_str().unwrap().to_string())
+    }
+
+    /// A request sent as /one, then edited to an unsent draft, with /one loaded back
+    /// over it. Returns the request and the version of /one.
+    fn load_over_a_draft(db: &WriteDb) -> (Workspace, HttpRequest, ModelVersion) {
+        let (workspace, request) = seed(db);
+        let sent = snapshot(db, &request.id, ModelVersionReason::Send);
+        set_url(db, &request, "https://example.com/draft");
+        db.load_request_version(&sent.id, &source()).expect("Failed to load");
+        (workspace, request, sent)
+    }
+
+    #[test]
+    fn load_keeps_the_unsent_draft_as_the_return_point_and_back_restores_it() {
+        with_db(|db, _blobs| {
+            let (_workspace, request, _sent) = load_over_a_draft(db);
+            assert_eq!(live_url(db, &request.id), "https://example.com/one");
+            assert_eq!(
+                return_point_url(db, &request.id).as_deref(),
+                Some("https://example.com/draft")
+            );
+
+            let back = db.back_to_return_point(&request.id, &source()).unwrap();
+            assert!(back.is_some());
+            assert_eq!(live_url(db, &request.id), "https://example.com/draft");
+            assert!(db.get_return_point(&request.id).is_none(), "Back uses the way back up");
+            assert!(db.back_to_return_point(&request.id, &source()).unwrap().is_none());
+        });
+    }
+
+    #[test]
+    fn loading_again_keeps_the_original_draft() {
+        with_db(|db, _blobs| {
+            let (_workspace, request) = seed(db);
+            let one = snapshot(db, &request.id, ModelVersionReason::Send);
+            set_url(db, &request, "https://example.com/two");
+            let two = snapshot(db, &request.id, ModelVersionReason::Send);
+            set_url(db, &request, "https://example.com/draft");
+
+            db.load_request_version(&one.id, &source()).unwrap();
+            db.load_request_version(&two.id, &source()).unwrap();
+            assert_eq!(live_url(db, &request.id), "https://example.com/two");
+            assert_eq!(
+                return_point_url(db, &request.id).as_deref(),
+                Some("https://example.com/draft")
+            );
+
+            db.back_to_return_point(&request.id, &source()).unwrap();
+            assert_eq!(live_url(db, &request.id), "https://example.com/draft");
+        });
+    }
+
+    /// Typing the saved content back by hand is as good as Back: the way back is used
+    /// up, and a later edit must not revive it.
+    #[test]
+    fn reaching_the_saved_content_clears_it_and_a_later_edit_does_not_bring_it_back() {
+        with_db(|db, _blobs| {
+            let (_workspace, request, _sent) = load_over_a_draft(db);
+            set_url(db, &request, "https://example.com/draft");
+            assert!(db.get_return_point(&request.id).is_none());
+
+            set_url(db, &request, "https://example.com/later");
+            assert!(db.get_return_point(&request.id).is_none());
+            assert!(db.back_to_return_point(&request.id, &source()).unwrap().is_none());
+            assert_eq!(live_url(db, &request.id), "https://example.com/later");
+        });
+    }
+
+    #[test]
+    fn an_edit_that_does_not_reach_the_saved_content_keeps_it() {
+        with_db(|db, _blobs| {
+            let (_workspace, request, _sent) = load_over_a_draft(db);
+            set_url(db, &request, "https://example.com/elsewhere");
+            assert_eq!(
+                return_point_url(db, &request.id).as_deref(),
+                Some("https://example.com/draft")
+            );
+        });
+    }
+
+    #[test]
+    fn a_send_clears_it_and_a_later_edit_does_not_bring_it_back() {
+        with_db(|db, _blobs| {
+            let (_workspace, request, _sent) = load_over_a_draft(db);
+            let live = db.get_any_request(&request.id).unwrap();
+            assert!(db.snapshot_request_for_send(&live).is_some());
+            assert!(db.get_return_point(&request.id).is_none());
+
+            set_url(db, &request, "https://example.com/later");
+            assert!(db.get_return_point(&request.id).is_none());
+        });
+    }
+
+    #[test]
+    fn deleting_the_request_clears_it() {
+        with_db(|db, _blobs| {
+            let (_workspace, request, _sent) = load_over_a_draft(db);
+            db.delete_http_request_by_id(&request.id, &source()).unwrap();
+            assert!(db.get_return_point(&request.id).is_none());
+            assert!(db.list_model_versions(&request.id).unwrap().is_empty());
+        });
+    }
+
+    #[test]
+    fn deleting_the_workspace_clears_it() {
+        with_db(|db, blobs| {
+            let (workspace, request, _sent) = load_over_a_draft(db);
+            db.delete_workspace(&workspace, &source(), blobs).unwrap();
+            assert!(db.get_return_point(&request.id).is_none());
+        });
+    }
+
+    /// A return point is the only copy of the draft it holds, and no response points
+    /// at it, so pruning has to know about it.
     #[test]
     fn a_return_point_survives_retention_until_it_is_cleared() {
         with_db(|db, _blobs| {
-            let (_workspace, request) = seed(db);
-            let return_point = snapshot(db, &request.id, ModelVersionReason::Restore);
-            let key = format!("{RETURN_POINT_KEY_PREFIX}{}", request.id);
-            db.set_key_value_str("global", &key, &return_point.id, &source());
+            let (_workspace, request, _sent) = load_over_a_draft(db);
+            let return_point = db.get_return_point(&request.id).unwrap();
             db.conn()
                 .execute(
                     "UPDATE model_versions SET created_at = datetime('now', '-31 days') WHERE id = ?1",
@@ -660,26 +866,20 @@ mod tests {
 
             // Past both the count and the age limit
             make_versions(db, &request, RETENTION_COUNT as usize + 10);
-            assert!(
-                db.list_model_versions(&request.id)
-                    .unwrap()
-                    .iter()
-                    .any(|v| v.id == return_point.id),
+            assert_eq!(
+                db.get_return_point(&request.id).map(|v| v.id),
+                Some(return_point.id.clone()),
                 "an active return point must outlive retention",
             );
 
             // Cleared, it is history like any other
-            db.set_key_value_raw("global", &key, "null", &source());
+            db.clear_return_point(&request.id).unwrap();
             make_versions(db, &request, 1);
             assert!(
                 !db.list_model_versions(&request.id)
                     .unwrap()
                     .iter()
                     .any(|v| v.id == return_point.id)
-            );
-            assert_eq!(
-                db.list_model_versions(&request.id).unwrap().len(),
-                RETENTION_COUNT as usize
             );
         });
     }

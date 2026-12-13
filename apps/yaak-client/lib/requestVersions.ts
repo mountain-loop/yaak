@@ -4,7 +4,7 @@ import { platform } from "@yaakapp-internal/platform";
 import { EditSessionTracker } from "./editSessionTracker";
 import { activeRequestIdAtom } from "../hooks/useActiveRequestId";
 import { jotaiStore } from "./jotai";
-import { clearReturnPointsOnSend } from "./requestReturnPoints";
+import { refreshReturnPoints } from "./requestReturnPoints";
 import { rpc } from "./rpc";
 
 const REQUEST_MODELS = ["http_request", "grpc_request", "websocket_request"];
@@ -52,7 +52,7 @@ export function initRequestVersionSnapshots() {
   const tracker = new EditSessionTracker(snapshotRequestVersion);
 
   platform.listen<ModelPayload[]>("model_writes", (payloads) => {
-    clearReturnPointsOnSend(payloads);
+    refreshReturnPoints(payloads);
     for (const payload of payloads) {
       if (payload.change.type !== "upsert") continue;
       if (!REQUEST_MODELS.includes(payload.model.model)) continue;

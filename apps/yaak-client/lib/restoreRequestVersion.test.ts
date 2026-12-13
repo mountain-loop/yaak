@@ -3,11 +3,11 @@ import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({
   calls: [] as string[],
-  returnPoints: new Map<string, string | null>(),
-  rescueVersionId: "mv_rescue",
+  backResult: null as Record<string, unknown> | null,
   flushAllModelWrites: vi.fn(),
   mergeModelsInStore: vi.fn(),
   wasUpdatedExternally: vi.fn(),
+  refreshReturnPoint: vi.fn(),
   navigate: vi.fn(),
   rpc: vi.fn(),
 }));
@@ -19,13 +19,7 @@ vi.mock("@yaakapp-internal/models", () => ({
 vi.mock("../hooks/useRequestUpdateKey", () => ({
   wasUpdatedExternally: mocks.wasUpdatedExternally,
 }));
-vi.mock("./requestReturnPoints", () => ({
-  getReturnPoint: (requestId: string) => mocks.returnPoints.get(requestId) ?? null,
-  setReturnPoint: async (requestId: string, versionId: string | null) => {
-    mocks.calls.push(`return point ${versionId}`);
-    mocks.returnPoints.set(requestId, versionId);
-  },
-}));
+vi.mock("./requestReturnPoints", () => ({ refreshReturnPoint: mocks.refreshReturnPoint }));
 vi.mock("./rpc", () => ({ rpc: mocks.rpc }));
 vi.mock("./setWorkspaceSearchParams", () => ({
   navigateToRequestOrFolderOrWorkspace: mocks.navigate,
@@ -34,24 +28,25 @@ vi.mock("./toast", () => ({ showToast: vi.fn() }));
 vi.mock("./fireAndForget", () => ({ fireAndForget: (p: Promise<unknown>) => p }));
 
 const restored = { model: "http_request", id: "rq_1", url: "https://example.com/one" };
+const draft = { model: "http_request", id: "rq_1", url: "https://example.com/draft" };
 const version = { id: "mv_old", modelId: "rq_1", modelType: "http_request" } as ModelVersion;
-
-async function settle() {
-  await vi.waitFor(() => expect(mocks.calls.at(-1)).toMatch(/return point|editors/));
-}
 
 describe("request version actions", () => {
   beforeEach(() => {
     mocks.calls = [];
-    mocks.returnPoints = new Map();
+    mocks.backResult = draft;
     mocks.flushAllModelWrites.mockImplementation(async () => mocks.calls.push("flush"));
-    mocks.rpc.mockImplementation(async (cmd: string, args: { versionId: string }) => {
-      mocks.calls.push(`${cmd} ${args.versionId}`);
-      if (cmd === "models_duplicate_request_version") return "rq_copy";
-      return { request: restored, rescueVersionId: mocks.rescueVersionId };
-    });
+    mocks.rpc.mockImplementation(
+      async (cmd: string, args: { versionId?: string; requestId?: string }) => {
+        mocks.calls.push(`${cmd} ${args.versionId ?? args.requestId}`);
+        if (cmd === "models_duplicate_request_version") return "rq_copy";
+        if (cmd === "models_back_to_return_point") return mocks.backResult;
+        return { request: restored, rescueVersionId: "mv_rescue" };
+      },
+    );
     mocks.mergeModelsInStore.mockImplementation(() => mocks.calls.push("store"));
     mocks.wasUpdatedExternally.mockImplementation(() => mocks.calls.push("editors"));
+    mocks.refreshReturnPoint.mockImplementation((id: string) => mocks.calls.push(`refresh ${id}`));
   });
 
   test("restoring puts the request in the store before editors re-read it", async () => {
@@ -78,53 +73,45 @@ describe("request version actions", () => {
     expect(mocks.wasUpdatedExternally).not.toHaveBeenCalled();
   });
 
-  test("loading keeps what the request held as the return point", async () => {
+  test("load flushes unsent edits before the backend saves them as the way back", async () => {
     const { loadRequestVersion } = await import("./restoreRequestVersion");
     loadRequestVersion(version);
-    await settle();
+    await vi.waitFor(() => expect(mocks.calls.at(-1)).toBe("refresh rq_1"));
 
+    // The client keeps no return point of its own; it only asks for it again
     expect(mocks.calls).toEqual([
       "flush",
       "models_restore_request_version mv_old",
       "store",
       "editors",
-      "return point mv_rescue",
+      "refresh rq_1",
     ]);
-    expect(mocks.returnPoints.get("rq_1")).toBe("mv_rescue");
   });
 
-  test("loading again keeps the original return point", async () => {
-    mocks.returnPoints.set("rq_1", "mv_first");
-    const { loadRequestVersion } = await import("./restoreRequestVersion");
-    loadRequestVersion(version);
-    await vi.waitFor(() => expect(mocks.calls).toContain("editors"));
-    await new Promise((r) => setTimeout(r, 0));
-
-    expect(mocks.returnPoints.get("rq_1")).toBe("mv_first");
-    expect(mocks.calls.some((c) => c.startsWith("return point"))).toBe(false);
-  });
-
-  test("back restores the return point and clears it", async () => {
-    mocks.returnPoints.set("rq_1", "mv_first");
+  test("back flushes, asks the backend, then shows the restored draft", async () => {
     const { backToReturnPoint } = await import("./restoreRequestVersion");
     backToReturnPoint("rq_1");
-    await settle();
+    await vi.waitFor(() => expect(mocks.calls.at(-1)).toBe("editors"));
 
     expect(mocks.calls).toEqual([
       "flush",
-      "models_restore_request_version mv_first",
+      "models_back_to_return_point rq_1",
+      "refresh rq_1",
       "store",
       "editors",
-      "return point null",
     ]);
-    expect(mocks.returnPoints.get("rq_1")).toBeNull();
+    expect(mocks.mergeModelsInStore).toHaveBeenCalledWith("http_request", [draft]);
   });
 
-  test("back with no return point does nothing", async () => {
+  test("back with no way back left changes nothing but the client's view", async () => {
+    mocks.backResult = null;
     const { backToReturnPoint } = await import("./restoreRequestVersion");
     backToReturnPoint("rq_1");
+    await vi.waitFor(() => expect(mocks.calls.at(-1)).toBe("refresh rq_1"));
     await new Promise((r) => setTimeout(r, 0));
-    expect(mocks.calls).toEqual([]);
+
+    expect(mocks.mergeModelsInStore).not.toHaveBeenCalled();
+    expect(mocks.wasUpdatedExternally).not.toHaveBeenCalled();
   });
 
   test("duplicate makes a new request and opens it, leaving the original alone", async () => {
@@ -132,6 +119,5 @@ describe("request version actions", () => {
     duplicateRequestVersion(version);
     await vi.waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith("rq_copy", "http_request"));
     expect(mocks.calls).toEqual(["models_duplicate_request_version mv_old"]);
-    expect(mocks.returnPoints.size).toBe(0);
   });
 });
