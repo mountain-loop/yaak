@@ -482,3 +482,49 @@ async fn mcp_http_generates_a_token() {
 
     child.kill().await.unwrap();
 }
+
+/// MCP sends and edits (#882's `Mcp` source) end the way back the same as the app's do:
+/// a send settles which content is current, and an edit reaching the saved draft uses it up.
+#[tokio::test]
+async fn mcp_sends_and_edits_end_the_way_back() {
+    let temp_dir = TempDir::new().expect("Failed to create temp dir");
+    let data_dir = temp_dir.path();
+    seed_workspace(data_dir, "wk_test");
+    let server = TestHttpServer::spawn_ok("hello from mcp");
+    let draft_url = format!("{}?draft=1", server.url);
+    common::load_over_a_draft(data_dir, "wk_test", "rq_back", &server.url, &draft_url);
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_yaak"))
+        .arg("--data-dir")
+        .arg(data_dir)
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let io = (child.stdout.take().unwrap(), child.stdin.take().unwrap());
+    let client = ().serve(io).await.unwrap();
+    let call = async |name: &'static str, arguments: Value| {
+        let Value::Object(arguments) = arguments else {
+            unreachable!()
+        };
+        let result = client
+            .call_tool(CallToolRequestParams::new(name).with_arguments(arguments))
+            .await
+            .unwrap();
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+    };
+    let return_point = || query_manager(data_dir).connect().get_return_point("rq_back");
+
+    call("send_http_request", json!({ "id": "rq_back" })).await;
+    assert!(return_point().is_none(), "an MCP send settles which content is current");
+
+    // Load again over a fresh draft, then put the draft back through MCP
+    common::load_over_a_draft(data_dir, "wk_test", "rq_back", &server.url, &draft_url);
+    call("update_http_request", json!({ "id": "rq_back", "url": draft_url })).await;
+    assert!(return_point().is_none(), "an MCP edit reaching the draft uses the way back up");
+
+    client.cancel().await.unwrap();
+    assert!(child.wait().await.unwrap().success());
+}

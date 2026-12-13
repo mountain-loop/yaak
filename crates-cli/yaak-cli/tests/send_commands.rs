@@ -264,6 +264,56 @@ fn top_level_send_folder_sends_http_requests_and_prints_summary() {
         .stdout(contains("Send summary: 1 succeeded, 0 failed"));
 }
 
+/// The app keeps a way back after Load. It outlives the app closing, and a send of the
+/// request from the CLI while the app is closed ends it, so the app finds no stale Back.
+#[test]
+fn a_cli_send_with_the_app_closed_ends_the_way_back() {
+    use yaak_models::models::ModelVersionReason;
+
+    let temp_dir = TempDir::new().expect("Failed to create temp dir");
+    let data_dir = temp_dir.path();
+    seed_workspace(data_dir, "wk_test");
+    let server = TestHttpServer::spawn_ok("sent from the cli");
+    let draft_url = format!("{}?draft=1", server.url);
+
+    // The app: send, edit to an unsent draft, load the sent request over it, then close
+    {
+        let app = query_manager(data_dir);
+        let source = &UpdateSource::Sync;
+        app.with_tx(|db| {
+            let request = db.upsert_http_request(
+                &HttpRequest {
+                    id: "rq_back".to_string(),
+                    workspace_id: "wk_test".to_string(),
+                    url: server.url.clone(),
+                    ..Default::default()
+                },
+                source,
+            )?;
+            let sent = db.snapshot_request_by_id(&request.id, ModelVersionReason::Send)?;
+            db.upsert_http_request(&HttpRequest { url: draft_url.clone(), ..request }, source)?;
+            db.load_request_version(&sent.id, source)
+        })
+        .expect("Failed to load an older request");
+    }
+
+    // Reopened, the draft is still the way back
+    let reopened = query_manager(data_dir).connect().get_return_point("rq_back");
+    let saved_url = reopened.expect("the way back must outlive a restart").document["url"].clone();
+    assert_eq!(saved_url, draft_url.as_str());
+
+    cli_cmd(data_dir)
+        .args(["send", "rq_back"])
+        .assert()
+        .success()
+        .stdout(contains("sent from the cli"));
+
+    assert!(
+        query_manager(data_dir).connect().get_return_point("rq_back").is_none(),
+        "a CLI send settles which content is current",
+    );
+}
+
 #[test]
 fn top_level_send_unknown_id_fails_with_clear_error() {
     let temp_dir = TempDir::new().expect("Failed to create temp dir");
@@ -365,4 +415,71 @@ fn send_request_fails_when_response_body_cannot_be_written() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "stderr: {stderr}");
     assert!(stderr.contains("Failed to write response body"), "stderr: {stderr}");
+}
+
+/// What the Auth tab shows after Load or Back is what the next send carries:
+/// the credentials restored into the stored request, applied by the real Basic
+/// auth plugin and seen on the wire.
+#[test]
+fn the_next_send_after_load_or_back_carries_the_restored_credentials() {
+    use base64::Engine;
+    use yaak_models::models::ModelVersionReason;
+
+    let temp_dir = TempDir::new().expect("Failed to create temp dir");
+    let data_dir = temp_dir.path();
+    seed_workspace(data_dir, "wk_test");
+    let server = TestHttpServer::echo_headers();
+    let source = &UpdateSource::Sync;
+    let basic = |user: &str, pass: &str| {
+        let encoded = base64::engine::general_purpose::STANDARD.encode(format!("{user}:{pass}"));
+        format!("Basic {encoded}")
+    };
+    let set_credentials = |user: &str, pass: &str| {
+        query_manager(data_dir)
+            .with_tx(|db| {
+                db.upsert_http_request(
+                    &HttpRequest {
+                        id: "rq_auth".to_string(),
+                        workspace_id: "wk_test".to_string(),
+                        url: server.url.clone(),
+                        authentication_type: Some("basic".to_string()),
+                        authentication: [
+                            ("username".to_string(), serde_json::json!(user)),
+                            ("password".to_string(), serde_json::json!(pass)),
+                        ]
+                        .into(),
+                        ..Default::default()
+                    },
+                    source,
+                )
+            })
+            .expect("Failed to set credentials");
+    };
+    let send_carries = |expected: String| {
+        cli_cmd(data_dir).args(["send", "rq_auth"]).assert().success().stdout(contains(expected));
+    };
+
+    set_credentials("dummy-user-old", "dummy-pass-old");
+    send_carries(basic("dummy-user-old", "dummy-pass-old"));
+    // Content-addressed, so this is the version the send above recorded
+    let old = query_manager(data_dir)
+        .with_tx(|db| db.snapshot_request_by_id("rq_auth", ModelVersionReason::Send))
+        .expect("Failed to find the sent version");
+
+    set_credentials("dummy-user-new", "dummy-pass-new");
+    send_carries(basic("dummy-user-new", "dummy-pass-new"));
+
+    query_manager(data_dir)
+        .with_tx(|db| db.load_request_version(&old.id, source))
+        .expect("Failed to load the older request");
+    query_manager(data_dir)
+        .with_tx(|db| db.back_to_return_point("rq_auth", source))
+        .expect("Failed to go back")
+        .expect("Load leaves a way back");
+    send_carries(basic("dummy-user-new", "dummy-pass-new"));
+
+    query_manager(data_dir)
+        .with_tx(|db| db.load_request_version(&old.id, source))
+        .expect("Failed to load the older request");
+    send_carries(basic("dummy-user-old", "dummy-pass-old"));
 }

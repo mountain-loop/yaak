@@ -23,6 +23,7 @@ import { useSaveResponse } from "../hooks/useSaveResponse";
 import { useTimelineViewMode } from "../hooks/useTimelineViewMode";
 import { httpResponseToView } from "../lib/httpViews";
 import { getCookieCounts } from "../lib/model_util";
+import { BackToCurrentRequestButton } from "./BackToCurrentRequestButton";
 import { CopyButton } from "./CopyButton";
 import { HotkeyList } from "./core/HotkeyList";
 import { IconButton } from "./core/IconButton";
@@ -116,7 +117,17 @@ export function HttpResponsePane({ style, className, activeRequestId }: Props) {
       body={body}
       requestBody={requestBody}
       emptyState={
-        <HotkeyList hotkeys={["request.send", "model.create", "sidebar.focus", "url_bar.focus"]} />
+        <HotkeyList
+          hotkeys={["request.send", "model.create", "sidebar.focus", "url_bar.focus"]}
+          // With no responses left there is no history button, but a loaded
+          // older request still needs its way back
+          bottomSlot={
+            <BackToCurrentRequestButton
+              requestId={activeRequestId}
+              className="font-sans mt-4 col-span-2 justify-self-center"
+            />
+          }
+        />
       }
       viewMode={viewMode === "raw" ? "raw" : "pretty"}
       onViewModeChange={setViewMode}

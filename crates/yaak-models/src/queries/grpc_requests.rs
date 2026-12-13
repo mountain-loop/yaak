@@ -90,6 +90,7 @@ impl<'a> WriteDb<'a> {
         source: &UpdateSource,
     ) -> Result<GrpcRequest> {
         self.delete_all_grpc_connections_for_request(m.id.as_str(), source)?;
+        self.delete_model_versions_for_model(m.id.as_str())?;
         self.delete(m, source)
     }
 
@@ -125,6 +126,9 @@ impl<'a> WriteDb<'a> {
         grpc_request: &GrpcRequest,
         source: &UpdateSource,
     ) -> Result<GrpcRequest> {
-        self.upsert(grpc_request, source)
+        let request = self.upsert(grpc_request, source)?;
+        self.move_model_versions_to_workspace(&request.id, &request.workspace_id)?;
+        self.settle_return_point(&request.id, &request)?;
+        Ok(request)
     }
 }

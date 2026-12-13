@@ -4,10 +4,11 @@
 use crate::error::Result;
 use crate::host::{Host, PluginHost};
 use yaak_models::models::{
-    AnyModel, GraphQlIntrospection, GrpcEvent, HttpRequestHeader, Settings, WebsocketEvent,
-    WorkspaceMeta,
+    AnyModel, GraphQlIntrospection, GrpcEvent, HttpRequestHeader, ModelVersion,
+    RequestVersionComparison, Settings, WebsocketEvent, WorkspaceMeta,
 };
 use yaak_models::queries::workspaces::default_headers;
+use yaak_models::versions::document_like_version;
 use yaak_rpc_schema::*;
 
 pub async fn models_upsert<H: Host>(host: H, req: ModelsUpsertReq) -> Result<String> {
@@ -44,6 +45,91 @@ pub async fn models_duplicate<H: Host>(host: H, req: ModelsDuplicateReq) -> Resu
     Ok(host.query_manager().with_tx(|tx| {
         yaak_models::models_ops::duplicate_model(tx, &req.model_type, &req.model_id, &source)
     })?)
+}
+
+/// Capture the request's current content, from an edit-session boundary the
+/// frontend can see: switching away, losing focus, closing, or falling idle.
+///
+/// The frontend does not track whether anything actually changed — versions are
+/// content-addressed, so an unchanged request returns the version it already
+/// had and the trigger code stays a one-liner.
+pub async fn models_snapshot_request<H: Host>(
+    host: H,
+    req: ModelsSnapshotRequestReq,
+) -> Result<ModelVersion> {
+    Ok(host.query_manager().with_tx(|tx| tx.snapshot_request_by_id(&req.request_id, req.reason))?)
+}
+
+/// A version and the live request side by side, for the diff and for deciding
+/// whether there is anything worth offering.
+pub async fn models_request_version<H: Host>(
+    host: H,
+    req: ModelsRequestVersionReq,
+) -> Result<RequestVersionComparison> {
+    let db = host.db();
+    let version = db.get_model_version(&req.version_id)?;
+    let current_document = document_like_version(
+        &version.content_hash,
+        &db.get_any_request(&version.model_id)?.to_value()?,
+    )?;
+    let differs = !db.request_matches_version(&version)?;
+    Ok(RequestVersionComparison { version, current_document, differs })
+}
+
+/// "Load this request". Returns the restored request, so the frontend can put it
+/// in its store without waiting for the change event to come back around, and
+/// the version of what it held before. The backend keeps the way back itself.
+pub async fn models_restore_request_version<H: Host>(
+    host: H,
+    req: ModelsRestoreRequestVersionReq,
+) -> Result<RestoredRequestVersion> {
+    let source = host.update_source();
+    let (restored, rescue) =
+        host.query_manager().with_tx(|tx| tx.load_request_version(&req.version_id, &source))?;
+    Ok(RestoredRequestVersion { request: restored.into(), rescue_version_id: rescue.id })
+}
+
+/// The request's return point next to the request as it is now, or nothing when
+/// there is no way back.
+pub async fn models_request_return_point<H: Host>(
+    host: H,
+    req: ModelsRequestReturnPointReq,
+) -> Result<Option<RequestVersionComparison>> {
+    let db = host.db();
+    let Some(version) = db.get_return_point(&req.request_id) else {
+        return Ok(None);
+    };
+    let current_document = document_like_version(
+        &version.content_hash,
+        &db.get_any_request(&version.model_id)?.to_value()?,
+    )?;
+    let differs = !db.request_matches_version(&version)?;
+    Ok(Some(RequestVersionComparison { version, current_document, differs }))
+}
+
+/// "Back to current request". Returns the restored request, or nothing when
+/// there was no way back.
+pub async fn models_back_to_return_point<H: Host>(
+    host: H,
+    req: ModelsBackToReturnPointReq,
+) -> Result<Option<AnyModel>> {
+    let source = host.update_source();
+    let restored =
+        host.query_manager().with_tx(|tx| tx.back_to_return_point(&req.request_id, &source))?;
+    Ok(restored.map(Into::into))
+}
+
+/// A new request beside the original with a version's content. Returns its id,
+/// as `models_duplicate` does.
+pub async fn models_duplicate_request_version<H: Host>(
+    host: H,
+    req: ModelsDuplicateRequestVersionReq,
+) -> Result<String> {
+    let source = host.update_source();
+    let copy = host
+        .query_manager()
+        .with_tx(|tx| tx.duplicate_request_version(&req.version_id, &source))?;
+    Ok(copy.id().to_string())
 }
 
 pub async fn models_websocket_events<H: Host>(
