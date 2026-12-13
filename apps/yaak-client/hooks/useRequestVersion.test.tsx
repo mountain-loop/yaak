@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { RequestVersionComparison } from "@yaakapp-internal/models";
-import { atom, getDefaultStore } from "jotai";
+import { atom, Provider } from "jotai";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
@@ -11,6 +11,9 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../lib/rpc", () => ({ rpc: mocks.rpc }));
+vi.mock("@yaakapp-internal/platform", () => ({
+  platform: { listen: vi.fn(), window: { label: "main" } },
+}));
 vi.mock("./useAllRequests", async () => {
   const { atom } = await import("jotai");
   return { allRequestsAtom: atom([{ id: "rq_1", updatedAt: "t1" }]) };
@@ -42,6 +45,8 @@ describe("useRequestVersion", () => {
   let root: Root;
   let seen: (RequestVersionComparison | null)[];
   let useRequestVersion: typeof import("./useRequestVersion").useRequestVersion;
+  let wasUpdatedExternally: typeof import("./useRequestUpdateKey").wasUpdatedExternally;
+  let store: typeof import("../lib/jotai").jotaiStore;
   let allRequestsAtom: ReturnType<typeof atom<{ id: string; updatedAt: string }[]>>;
   const queryClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
   let client: QueryClient;
@@ -54,9 +59,11 @@ describe("useRequestVersion", () => {
   async function show(versionId: string | null) {
     await act(async () =>
       root.render(
-        <QueryClientProvider client={client}>
-          <Probe versionId={versionId} />
-        </QueryClientProvider>,
+        <Provider store={store}>
+          <QueryClientProvider client={client}>
+            <Probe versionId={versionId} />
+          </QueryClientProvider>
+        </Provider>,
       ),
     );
   }
@@ -71,10 +78,12 @@ describe("useRequestVersion", () => {
   beforeEach(async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     ({ useRequestVersion } = await import("./useRequestVersion"));
+    ({ wasUpdatedExternally } = await import("./useRequestUpdateKey"));
+    ({ jotaiStore: store } = await import("../lib/jotai"));
     ({ allRequestsAtom } = (await import("./useAllRequests")) as unknown as {
       allRequestsAtom: typeof allRequestsAtom;
     });
-    getDefaultStore().set(allRequestsAtom, [{ id: "rq_1", updatedAt: "t1" }]);
+    store.set(allRequestsAtom, [{ id: "rq_1", updatedAt: "t1" }]);
     client = queryClient();
     seen = [];
     container = document.createElement("div");
@@ -122,12 +131,28 @@ describe("useRequestVersion", () => {
     await answered("mv_a");
 
     seen = [];
-    await act(async () =>
-      getDefaultStore().set(allRequestsAtom, [{ id: "rq_1", updatedAt: "t2" }]),
-    );
+    await act(async () => store.set(allRequestsAtom, [{ id: "rq_1", updatedAt: "t2" }]));
     // The refetch is pending, but the dropdown does not flicker away meanwhile
     expect(seen.length).toBeGreaterThan(0);
     expect(seen.every((c) => c?.version.id === "mv_a")).toBe(true);
+    expect(mocks.rpc).toHaveBeenCalledTimes(2);
+  });
+
+  test("a change from outside that keeps updatedAt still refreshes the answer", async () => {
+    const resolve = deferredRpc();
+    await show("mv_a");
+    await resolve("mv_a");
+    await answered("mv_a");
+    expect(current()?.differs).toBe(true);
+
+    // A sync from disk or an import puts the version's content back without
+    // touching updatedAt, so only the external update signal says it changed
+    mocks.rpc.mockResolvedValueOnce({ ...comparison("mv_a"), differs: false });
+    await act(async () => {
+      store.set(allRequestsAtom, [{ id: "rq_1", updatedAt: "t1" }]);
+      wasUpdatedExternally("rq_1");
+    });
+    await vi.waitFor(() => expect(current()?.differs).toBe(false));
     expect(mocks.rpc).toHaveBeenCalledTimes(2);
   });
 });
