@@ -47,6 +47,18 @@ describe("return point refresh", () => {
     ).toEqual(["rq_1", "rq_2"]);
   });
 
+  test("CLI and MCP writes and sends refresh it the same as any other (#882)", async () => {
+    const { requestsTouchedBy } = await import("./requestReturnPoints");
+    const cli = { type: "cli" } as unknown as ModelPayload["updateSource"];
+    const mcp = { type: "mcp" } as unknown as ModelPayload["updateSource"];
+    expect(
+      requestsTouchedBy([
+        payload({ model: "http_request", id: "rq_cli" }, updated, cli),
+        payload({ model: "http_response", id: "rs_1", requestId: "rq_mcp" }, created, mcp),
+      ]),
+    ).toEqual(["rq_cli", "rq_mcp"]);
+  });
+
   test("a response streaming in, or an unrelated model, refreshes nothing", async () => {
     const { requestsTouchedBy } = await import("./requestReturnPoints");
     expect(

@@ -87,6 +87,38 @@ pub fn assert_request_edit(reader: &QueryManager, before: &HttpRequest, source: 
     assert_eq!(request.updated_at, after.updated_at);
 }
 
+/// What the app does before closing: a request sent at `sent_url`, edited to an unsent
+/// draft at `draft_url`, then the sent version loaded back over it. Leaves the draft as
+/// the request's return point.
+pub fn load_over_a_draft(
+    data_dir: &Path,
+    workspace_id: &str,
+    request_id: &str,
+    sent_url: &str,
+    draft_url: &str,
+) {
+    use yaak_models::models::ModelVersionReason;
+
+    let source = &UpdateSource::Sync;
+    query_manager(data_dir)
+        .with_tx(|db| {
+            let request = db.upsert_http_request(
+                &HttpRequest {
+                    id: request_id.to_string(),
+                    workspace_id: workspace_id.to_string(),
+                    url: sent_url.to_string(),
+                    ..Default::default()
+                },
+                source,
+            )?;
+            let sent = db.snapshot_request_by_id(&request.id, ModelVersionReason::Send)?;
+            db.upsert_http_request(&HttpRequest { url: draft_url.to_string(), ..request }, source)?;
+            db.load_request_version(&sent.id, source)
+        })
+        .expect("Failed to load an older request");
+    assert!(query_manager(data_dir).connect().get_return_point(request_id).is_some());
+}
+
 pub fn seed_folder(data_dir: &Path, workspace_id: &str, folder_id: &str) {
     let folder = Folder {
         id: folder_id.to_string(),

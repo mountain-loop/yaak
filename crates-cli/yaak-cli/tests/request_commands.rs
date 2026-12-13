@@ -394,3 +394,39 @@ fn request_commands_handle_grpc_and_websocket_requests() {
     assert!(query_manager.connect().get_grpc_request("gr_types").is_err());
     assert!(query_manager.connect().get_websocket_request("wr_types").is_err());
 }
+
+/// A CLI edit (#882's `Cli` source) that puts the saved draft back ends the way back, with
+/// the app closed, and a later CLI edit doesn't bring it back.
+#[test]
+fn a_cli_edit_reaching_the_saved_draft_ends_the_way_back() {
+    let temp_dir = TempDir::new().expect("Failed to create temp dir");
+    let data_dir = temp_dir.path();
+    seed_workspace(data_dir, "wk_test");
+    common::load_over_a_draft(
+        data_dir,
+        "wk_test",
+        "rq_back",
+        "https://example.com/sent",
+        "https://example.com/draft",
+    );
+
+    cli_cmd(data_dir)
+        .args([
+            "request",
+            "update",
+            r#"{"id":"rq_back","url":"https://example.com/draft"}"#,
+        ])
+        .assert()
+        .success();
+    assert!(query_manager(data_dir).connect().get_return_point("rq_back").is_none());
+
+    cli_cmd(data_dir)
+        .args([
+            "request",
+            "update",
+            r#"{"id":"rq_back","url":"https://example.com/later"}"#,
+        ])
+        .assert()
+        .success();
+    assert!(query_manager(data_dir).connect().get_return_point("rq_back").is_none());
+}
