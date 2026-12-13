@@ -103,7 +103,7 @@ fn create(
 
         let created = ctx
             .query_manager()
-            .with_tx(|tx| tx.upsert_folder(&folder, &UpdateSource::Sync))
+            .with_tx(|tx| tx.upsert_folder(&folder, &UpdateSource::Cli))
             .map_err(|e| format!("Failed to create folder: {e}"))?;
 
         println!("Created folder: {}", created.id);
@@ -119,7 +119,7 @@ fn create(
 
     let created = ctx
         .query_manager()
-        .with_tx(|tx| tx.upsert_folder(&folder, &UpdateSource::Sync))
+        .with_tx(|tx| tx.upsert_folder(&folder, &UpdateSource::Cli))
         .map_err(|e| format!("Failed to create folder: {e}"))?;
 
     println!("Created folder: {}", created.id);
@@ -136,7 +136,7 @@ fn update(ctx: &CliContext, json: Option<String>, json_input: Option<String>) ->
 
     let saved = ctx
         .query_manager()
-        .with_tx(|tx| tx.upsert_folder(&updated, &UpdateSource::Sync))
+        .with_tx(|tx| tx.upsert_folder(&updated, &UpdateSource::Cli))
         .map_err(|e| format!("Failed to update folder: {e}"))?;
 
     println!("Updated folder: {}", saved.id);
@@ -151,7 +151,7 @@ fn delete(ctx: &CliContext, folder_id: &str, yes: bool) -> CommandResult {
 
     let deleted = ctx
         .query_manager()
-        .with_tx(|tx| tx.delete_folder_by_id(folder_id, &UpdateSource::Sync))
+        .with_tx(|tx| tx.delete_folder_by_id(folder_id, &UpdateSource::Cli))
         .map_err(|e| format!("Failed to delete folder: {e}"))?;
 
     println!("Deleted folder: {}", deleted.id);

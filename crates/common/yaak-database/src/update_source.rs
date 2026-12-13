@@ -5,7 +5,9 @@ use ts_rs::TS;
 #[serde(rename_all = "snake_case", tag = "type")]
 pub enum UpdateSource {
     Background,
+    Cli,
     Import,
+    Mcp,
     Plugin,
     Sync,
     Window { label: String },

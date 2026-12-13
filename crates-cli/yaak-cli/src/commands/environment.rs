@@ -115,7 +115,7 @@ fn create(
 
         let created = ctx
             .query_manager()
-            .with_tx(|tx| tx.upsert_environment(&environment, &UpdateSource::Sync))
+            .with_tx(|tx| tx.upsert_environment(&environment, &UpdateSource::Cli))
             .map_err(|e| format!("Failed to create environment: {e}"))?;
 
         println!("Created environment: {}", created.id);
@@ -137,7 +137,7 @@ fn create(
 
     let created = ctx
         .query_manager()
-        .with_tx(|tx| tx.upsert_environment(&environment, &UpdateSource::Sync))
+        .with_tx(|tx| tx.upsert_environment(&environment, &UpdateSource::Cli))
         .map_err(|e| format!("Failed to create environment: {e}"))?;
 
     println!("Created environment: {}", created.id);
@@ -156,7 +156,7 @@ fn update(ctx: &CliContext, json: Option<String>, json_input: Option<String>) ->
 
     let saved = ctx
         .query_manager()
-        .with_tx(|tx| tx.upsert_environment(&updated, &UpdateSource::Sync))
+        .with_tx(|tx| tx.upsert_environment(&updated, &UpdateSource::Cli))
         .map_err(|e| format!("Failed to update environment: {e}"))?;
 
     println!("Updated environment: {}", saved.id);
@@ -171,7 +171,7 @@ fn delete(ctx: &CliContext, environment_id: &str, yes: bool) -> CommandResult {
 
     let deleted = ctx
         .query_manager()
-        .with_tx(|tx| tx.delete_environment_by_id(environment_id, &UpdateSource::Sync))
+        .with_tx(|tx| tx.delete_environment_by_id(environment_id, &UpdateSource::Cli))
         .map_err(|e| format!("Failed to delete environment: {e}"))?;
 
     println!("Deleted environment: {}", deleted.id);

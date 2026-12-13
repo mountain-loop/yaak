@@ -500,7 +500,7 @@ fn create(
 
         let created = ctx
             .query_manager()
-            .with_tx(|tx| tx.upsert_http_request(&request, &UpdateSource::Sync))
+            .with_tx(|tx| tx.upsert_http_request(&request, &UpdateSource::Cli))
             .map_err(|e| format!("Failed to create request: {e}"))?;
 
         println!("Created request: {}", created.id);
@@ -519,7 +519,7 @@ fn create(
 
     let created = ctx
         .query_manager()
-        .with_tx(|tx| tx.upsert_http_request(&request, &UpdateSource::Sync))
+        .with_tx(|tx| tx.upsert_http_request(&request, &UpdateSource::Cli))
         .map_err(|e| format!("Failed to create request: {e}"))?;
 
     println!("Created request: {}", created.id);
@@ -535,7 +535,7 @@ fn update(ctx: &CliContext, json: Option<String>, json_input: Option<String>) ->
     reject_mismatched_update(&patch, &existing)?;
 
     let context = "request update";
-    let source = &UpdateSource::Sync;
+    let source = &UpdateSource::Cli;
     let saved_id = match existing {
         AnyRequest::HttpRequest(existing) => {
             let updated = apply_merge_patch(&existing, &patch, &id, context)?;
@@ -578,7 +578,7 @@ fn delete(ctx: &CliContext, request_id: &str, yes: bool) -> CommandResult {
         return Ok(());
     }
 
-    let source = &UpdateSource::Sync;
+    let source = &UpdateSource::Cli;
     let deleted_id = ctx
         .query_manager()
         .with_tx(|tx| match &request {
@@ -669,7 +669,7 @@ async fn send_http_request_by_id(
         blob_manager: ctx.blob_manager(),
         request_id,
         environment_id: environment,
-        update_source: UpdateSource::Sync,
+        update_source: UpdateSource::Cli,
         cookie_jar_id,
         response_dir: &response_dir,
         emit_events_to: Some(event_tx),

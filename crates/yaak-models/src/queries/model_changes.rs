@@ -1,6 +1,6 @@
 use crate::client_db::{ClientDb, WriteDb};
 use crate::error::Result;
-use crate::util::ModelPayload;
+use crate::util::{ModelPayload, UpdateSource};
 use rusqlite::params;
 use rusqlite::types::Type;
 
@@ -11,6 +11,21 @@ pub struct PersistedModelChange {
     pub payload: ModelPayload,
 }
 
+impl PersistedModelChange {
+    fn from_row(row: &rusqlite::Row) -> rusqlite::Result<Self> {
+        let mut payload: ModelPayload = serde_json::from_str(&row.get::<_, String>(2)?)
+            .map_err(|e| rusqlite::Error::FromSqlConversionFailure(2, Type::Text, Box::new(e)))?;
+        // CLI and MCP writes carry a background fallback for older pollers.
+        if matches!(payload.update_source, UpdateSource::Background)
+            && let Ok(source @ (UpdateSource::Cli | UpdateSource::Mcp)) =
+                serde_json::from_str(&row.get::<_, String>(3)?)
+        {
+            payload.update_source = source;
+        }
+        Ok(Self { id: row.get(0)?, created_at: row.get(1)?, payload })
+    }
+}
+
 impl<'a> ClientDb<'a> {
     pub fn list_model_changes_after(
         &self,
@@ -19,7 +34,7 @@ impl<'a> ClientDb<'a> {
     ) -> Result<Vec<PersistedModelChange>> {
         let mut stmt = self.conn().prepare(
             r#"
-                SELECT id, created_at, payload
+                SELECT id, created_at, payload, update_source
                 FROM model_changes
                 WHERE id > ?1
                 ORDER BY id ASC
@@ -27,15 +42,8 @@ impl<'a> ClientDb<'a> {
             "#,
         )?;
 
-        let items = stmt.query_map(params![after_id, limit as i64], |row| {
-            let id: i64 = row.get(0)?;
-            let created_at: String = row.get(1)?;
-            let payload_raw: String = row.get(2)?;
-            let payload = serde_json::from_str::<ModelPayload>(&payload_raw).map_err(|e| {
-                rusqlite::Error::FromSqlConversionFailure(2, Type::Text, Box::new(e))
-            })?;
-            Ok(PersistedModelChange { id, created_at, payload })
-        })?;
+        let items =
+            stmt.query_map(params![after_id, limit as i64], PersistedModelChange::from_row)?;
 
         Ok(items.collect::<std::result::Result<Vec<_>, rusqlite::Error>>()?)
     }
@@ -48,7 +56,7 @@ impl<'a> ClientDb<'a> {
     ) -> Result<Vec<PersistedModelChange>> {
         let mut stmt = self.conn().prepare(
             r#"
-                SELECT id, created_at, payload
+                SELECT id, created_at, payload, update_source
                 FROM model_changes
                 WHERE created_at > ?1
                    OR (created_at = ?1 AND id > ?2)
@@ -57,15 +65,10 @@ impl<'a> ClientDb<'a> {
             "#,
         )?;
 
-        let items = stmt.query_map(params![since_created_at, since_id, limit as i64], |row| {
-            let id: i64 = row.get(0)?;
-            let created_at: String = row.get(1)?;
-            let payload_raw: String = row.get(2)?;
-            let payload = serde_json::from_str::<ModelPayload>(&payload_raw).map_err(|e| {
-                rusqlite::Error::FromSqlConversionFailure(2, Type::Text, Box::new(e))
-            })?;
-            Ok(PersistedModelChange { id, created_at, payload })
-        })?;
+        let items = stmt.query_map(
+            params![since_created_at, since_id, limit as i64],
+            PersistedModelChange::from_row,
+        )?;
 
         Ok(items.collect::<std::result::Result<Vec<_>, rusqlite::Error>>()?)
     }
@@ -99,8 +102,8 @@ impl<'a> WriteDb<'a> {
 mod tests {
     use super::*;
     use crate::init_in_memory;
-    use crate::models::Workspace;
-    use crate::util::{ModelChangeEvent, UpdateSource};
+    use crate::models::{HttpRequest, Workspace};
+    use crate::util::ModelChangeEvent;
     use serde_json::json;
 
     /// Startup bootstraps rows of its own; these tests count only their own.
@@ -111,6 +114,73 @@ mod tests {
                 Ok::<_, crate::error::Error>(())
             })
             .expect("Failed to clear model changes");
+    }
+
+    #[test]
+    fn external_sources_survive_live_and_persisted_events_with_legacy_payloads() {
+        let (qm, _, rx) = init_in_memory().unwrap();
+        let workspace = qm
+            .with_tx(|db| db.upsert_workspace(&Workspace::default(), &UpdateSource::Background))
+            .unwrap();
+        for (source, tag) in [(UpdateSource::Cli, "cli"), (UpdateSource::Mcp, "mcp")] {
+            clear_changes(&qm);
+            rx.try_iter().for_each(drop);
+            let request = HttpRequest { workspace_id: workspace.id.clone(), ..Default::default() };
+            qm.with_tx(|db| {
+                let created = db.upsert_http_request(&request, &source)?;
+                db.delete_http_request(&created, &source)
+            })
+            .unwrap();
+
+            let expected = json!({ "type": tag });
+            assert_eq!(serde_json::to_value(UpdateSource::from(source.to_db())).unwrap(), expected);
+            let db = qm.connect();
+            let changes = db.list_model_changes_after(0, 10).unwrap();
+            assert_eq!(changes.len(), 2);
+            for change in changes {
+                let live = rx.try_recv().unwrap();
+                assert_eq!(serde_json::to_value(&live.update_source).unwrap(), expected);
+                assert_eq!(
+                    serde_json::to_value(&change.payload).unwrap(),
+                    serde_json::to_value(live).unwrap()
+                );
+                let raw: String = db
+                    .conn()
+                    .resolve()
+                    .query_row(
+                        "SELECT payload FROM model_changes WHERE id = ?1",
+                        [change.id],
+                        |row| row.get(0),
+                    )
+                    .unwrap();
+                let legacy: ModelPayload = serde_json::from_str(&raw).unwrap();
+                assert!(matches!(legacy.update_source, UpdateSource::Background));
+            }
+        }
+    }
+
+    #[test]
+    fn sync_and_import_preserve_updated_at_on_existing_requests() {
+        let (qm, _, _) = init_in_memory().unwrap();
+        qm.with_tx(|db| {
+            let workspace =
+                db.upsert_workspace(&Workspace::default(), &UpdateSource::Background)?;
+            let mut request = db.upsert_http_request(
+                &HttpRequest { workspace_id: workspace.id, ..Default::default() },
+                &UpdateSource::Background,
+            )?;
+            for (source, timestamp) in [
+                (UpdateSource::Sync, "2020-01-01T00:00:00"),
+                (UpdateSource::Import, "2020-02-01T00:00:00"),
+            ] {
+                request.name = timestamp.into();
+                request.updated_at = timestamp.parse().unwrap();
+                let saved = db.upsert_http_request(&request, &source)?;
+                assert_eq!(saved.updated_at, request.updated_at);
+            }
+            Ok::<_, crate::error::Error>(())
+        })
+        .unwrap();
     }
 
     #[test]
