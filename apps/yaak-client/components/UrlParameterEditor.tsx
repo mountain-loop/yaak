@@ -82,7 +82,9 @@ export function UrlParametersEditor({
   return (
     <div
       className={
-        inherited.length ? "h-full grid grid-rows-[auto_minmax(0,1fr)] gap-y-1.5" : "h-full"
+        inherited.length
+          ? "@container h-full grid grid-rows-[auto_minmax(0,1fr)] gap-y-1.5"
+          : "h-full"
       }
     >
       <InheritedPairRows

@@ -36,7 +36,7 @@ export function InheritedPairRows<Row extends InheritedRow>({
     <DetailsBanner
       useStoredValue={useDetailsBannerStoredValue}
       color="secondary"
-      className="@container text-sm max-h-64 overflow-y-auto px-0! [&_summary]:px-3"
+      className="text-sm max-h-64 overflow-y-auto px-0! [&_summary]:px-3"
       defaultOpen
       summary={
         <HStack>
@@ -62,7 +62,7 @@ export function InheritedPairRows<Row extends InheritedRow>({
               index={index}
               disabled
               readOnly
-              className="py-1"
+              className="py-1 [&>label]:translate-x-2 [&_.opacity-disabled]:opacity-80"
               pair={{ id, name: pair.name, value, enabled: true }}
               stateKey={null}
               nameAutocompleteFunctions
