@@ -328,6 +328,10 @@ pub struct ExportHttpRequestResponse {
 #[serde(default, rename_all = "camelCase")]
 #[ts(export, export_to = "gen_events.ts")]
 pub struct SendHttpRequestRequest {
+    /// Internal. Present when the plugin already applied header inheritance,
+    /// with one flag per row indicating whether it still has its rendered value.
+    #[ts(skip)]
+    pub headers_rendered: Option<Vec<bool>>,
     #[ts(type = "Partial<HttpRequest>")]
     pub http_request: HttpRequest,
     /// Override the environment for this send without changing the active selection.

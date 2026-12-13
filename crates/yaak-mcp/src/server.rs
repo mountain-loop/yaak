@@ -1,9 +1,9 @@
 use crate::params::*;
-use crate::{HostResult, McpHost, WorkspaceInfo};
+use crate::{FolderRun, HostResult, McpHost, WorkspaceInfo};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{Implementation, ServerCapabilities, ServerConfig};
-use rmcp::{ServerHandler, tool, tool_handler, tool_router};
+use rmcp::{Json, ServerHandler, tool, tool_handler, tool_router};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -113,6 +113,17 @@ impl<H: McpHost> YaakMcpServer<H> {
     }
 
     #[tool(
+        name = "list_environments",
+        title = "List Environments",
+        description = "List the base and selectable sub-environments in a workspace with variable names only. Pass an id as environmentId to send_http_request or send_folder.",
+        annotations(read_only_hint = true)
+    )]
+    async fn list_environments(&self, Parameters(p): Parameters<WorkspaceParams>) -> ToolResult {
+        let workspace = self.resolve_workspace(p.workspace_id.as_deref())?;
+        to_json(&self.host.list_environments(&workspace.id)?)
+    }
+
+    #[tool(
         name = "get_environment_id",
         title = "Get Environment ID",
         description = "Get the current environment ID"
@@ -168,6 +179,25 @@ impl<H: McpHost> YaakMcpServer<H> {
             fields.remove("bodyPath");
         }
         to_json(&response)
+    }
+
+    #[tool(
+        name = "send_folder",
+        title = "Send Folder",
+        description = "Send all HTTP requests in a folder, including subfolders, sequentially. These requests can modify remote data. Continues after failures and returns statuses and counts without bodies or headers.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
+    )]
+    async fn send_folder(
+        &self,
+        Parameters(p): Parameters<SendFolderParams>,
+    ) -> Result<Json<FolderRun>, String> {
+        let workspace = self.resolve_workspace(p.workspace_id.as_deref())?;
+        self.host.send_folder(&workspace.id, &p.folder_id, p.environment_id).await.map(Json)
     }
 
     #[tool(

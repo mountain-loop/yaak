@@ -83,6 +83,8 @@ pub async fn send_http_request<R: Runtime>(
         cookie_jar,
         cancelled_rx,
         &window.plugin_context(),
+        true, // Includes unsaved GraphQL introspection requests.
+        None,
     )
     .await
 }
@@ -95,6 +97,8 @@ pub async fn send_http_request_with_context<R: Runtime>(
     cookie_jar: Option<CookieJar>,
     cancelled_rx: &Receiver<bool>,
     plugin_context: &PluginContext,
+    inherit_query_parameters: bool,
+    headers_rendered: Option<Vec<bool>>,
 ) -> Result<SentHttpRequest> {
     let app_handle = window.app_handle().clone();
     let update_source = UpdateSource::from_window_label(window.label());
@@ -110,6 +114,8 @@ pub async fn send_http_request_with_context<R: Runtime>(
         cookie_jar,
         cancelled_rx,
         plugin_context,
+        inherit_query_parameters,
+        headers_rendered,
         &mut response_ctx,
     )
     .await;
@@ -145,6 +151,8 @@ async fn send_http_request_inner<R: Runtime>(
     cookie_jar: Option<CookieJar>,
     cancelled_rx: &Receiver<bool>,
     plugin_context: &PluginContext,
+    inherit_query_parameters: bool,
+    headers_rendered: Option<Vec<bool>>,
     response_ctx: &mut ResponseContext<R>,
 ) -> Result<SentHttpRequest> {
     let app_handle = window.app_handle().clone();
@@ -159,6 +167,8 @@ async fn send_http_request_inner<R: Runtime>(
         query_manager: app_handle.db_manager().inner(),
         blob_manager: app_handle.blob_manager().inner(),
         request: unrendered_request.clone(),
+        inherit_query_parameters,
+        headers_rendered,
         environment_id: environment_id.as_deref(),
         update_source: response_ctx.update_source.clone(),
         cookie_jar_id,

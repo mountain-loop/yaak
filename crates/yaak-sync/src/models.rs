@@ -215,6 +215,40 @@ mod migration_tests {
     use crate::models::SyncModel;
 
     #[test]
+    fn shared_parameters_round_trip_and_default_to_empty() -> Result<()> {
+        use std::path::Path;
+        use yaak_models::models::{Folder, HttpUrlParameter, Workspace};
+
+        let rows = vec![
+            HttpUrlParameter {
+                name: "tag".into(),
+                value: "${[ value ]}".into(),
+                ..Default::default()
+            },
+            HttpUrlParameter { name: "tag".into(), enabled: false, ..Default::default() },
+        ];
+        for model in [
+            SyncModel::Workspace(Workspace { url_parameters: rows.clone(), ..Default::default() }),
+            SyncModel::Folder(Folder { url_parameters: rows.clone(), ..Default::default() }),
+        ] {
+            for path in [Path::new("model.yaml"), Path::new("model.json")] {
+                let (bytes, checksum) = model.to_file_contents(path)?;
+                assert_eq!(SyncModel::from_bytes(bytes, path)?, Some((model.clone(), checksum)));
+            }
+        }
+        for kind in ["workspace", "folder"] {
+            let bytes = format!("model: {kind}\nid: old\n").into_bytes();
+            let (model, _) = SyncModel::from_bytes(bytes, Path::new("old.yaml"))?.unwrap();
+            match model {
+                SyncModel::Workspace(w) => assert!(w.url_parameters.is_empty()),
+                SyncModel::Folder(f) => assert!(f.url_parameters.is_empty()),
+                _ => panic!("wrong model"),
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn import_sources_are_excluded_from_sync() {
         let model = yaak_models::models::AnyModel::ImportSource(
             yaak_models::models::ImportSource::default(),

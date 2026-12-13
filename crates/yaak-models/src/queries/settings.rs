@@ -5,6 +5,13 @@ use crate::error::Result;
 use crate::models::{EditorKeymap, Settings, SettingsIden};
 use crate::util::UpdateSource;
 
+impl Settings {
+    /// Honor either opt-out from when checks and downloads were separate settings.
+    pub fn automatic_updates_enabled(&self) -> bool {
+        self.autoupdate && self.auto_download_updates
+    }
+}
+
 impl<'a> ClientDb<'a> {
     /// The settings row, or the defaults if it has not been written yet.
     /// [`WriteDb::ensure_settings`] persists it at startup.
@@ -58,5 +65,25 @@ fn default_settings() -> Settings {
         auto_download_updates: true,
         check_notifications: true,
         hotkeys: HashMap::new(),
+    }
+}
+
+#[test]
+fn automatic_updates_respect_both_stored_preferences() {
+    let (db, _blobs, _rx) = crate::init_in_memory().unwrap();
+    let mut settings = db.connect().get_settings();
+    assert!(settings.automatic_updates_enabled());
+
+    for (checks, downloads, automatic) in [
+        (true, false, false),
+        (false, true, false),
+        (false, false, false),
+        (true, true, true),
+    ] {
+        settings.autoupdate = checks;
+        settings.auto_download_updates = downloads;
+        db.with_tx(|tx| tx.upsert_settings(&settings, &UpdateSource::Background)).unwrap();
+        let stored = db.connect().get_settings();
+        assert_eq!(stored.automatic_updates_enabled(), automatic);
     }
 }

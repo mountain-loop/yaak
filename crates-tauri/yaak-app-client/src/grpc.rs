@@ -23,9 +23,9 @@ pub(crate) async fn build_metadata<R: Runtime>(
     window: &WebviewWindow<R>,
     request: &GrpcRequest,
     authentication_context_id: &str,
-) -> Result<BTreeMap<String, String>> {
+) -> Result<Vec<(String, String)>> {
     let plugin_manager = crate::plugins_ext::plugin_manager(window).await?;
-    let mut metadata = BTreeMap::new();
+    let mut metadata = Vec::new();
 
     // Add the rest of metadata
     for h in request.metadata.clone() {
@@ -37,7 +37,7 @@ pub(crate) async fn build_metadata<R: Runtime>(
             continue;
         }
 
-        metadata.insert(h.name, h.value);
+        metadata.push((h.name, h.value));
     }
 
     match request.authentication_type.clone() {
@@ -71,7 +71,8 @@ pub(crate) async fn build_metadata<R: Runtime>(
                 )
                 .await?;
             for header in plugin_result.set_headers.unwrap_or_default() {
-                metadata.insert(header.name, header.value);
+                metadata.retain(|(name, _)| !name.eq_ignore_ascii_case(&header.name));
+                metadata.push((header.name, header.value));
             }
         }
     }

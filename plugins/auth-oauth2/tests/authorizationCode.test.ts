@@ -73,6 +73,30 @@ function pairs(...rows: { name: string; value: string; enabled?: boolean }[]) {
   return JSON.stringify(rows.map((r) => ({ enabled: true, ...r })));
 }
 
+describe("PKCE token exchange", () => {
+  const pkce = { challengeMethod: "S256", codeVerifier: "v".repeat(43) };
+
+  test("sends the client ID and verifier without an empty client secret", async () => {
+    const { ctx, sent } = createMockContext();
+
+    await getAuthorizationCode(ctx, "request-1", { ...baseArgs, pkce, clientSecret: "" });
+
+    const form = sent[0]!.body?.form;
+    expect(form).toContainEqual({ name: "client_id", value: baseArgs.clientId });
+    expect(form).toContainEqual({ name: "code_verifier", value: pkce.codeVerifier });
+    expect(form).not.toContainEqual(expect.objectContaining({ name: "client_secret" }));
+  });
+
+  test("sends a configured client secret verbatim", async () => {
+    const { ctx, sent } = createMockContext();
+    const clientSecret = " secret+123 ";
+
+    await getAuthorizationCode(ctx, "request-1", { ...baseArgs, pkce, clientSecret });
+
+    expect(sent[0]!.body?.form).toContainEqual({ name: "client_secret", value: clientSecret });
+  });
+});
+
 describe("authorization code custom parameters", () => {
   test("puts custom authorization params on the authorize URL", async () => {
     const { ctx, opened } = createMockContext();

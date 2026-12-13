@@ -4,9 +4,12 @@ import { generateId } from "@yaakapp-internal/lib/generateId";
 export function prepareImportQuerystring(
   url: string,
 ): { url: string; urlParameters: HttpUrlParameter[] } | null {
-  const split = url.split(/\?(.*)/s);
-  const baseUrl = split[0] ?? "";
-  const querystring = split[1] ?? "";
+  const hash = url.indexOf("#");
+  const beforeFragment = hash < 0 ? url : url.slice(0, hash);
+  const question = beforeFragment.indexOf("?");
+  if (question < 0) return null;
+  const baseUrl = beforeFragment.slice(0, question) + (hash < 0 ? "" : url.slice(hash));
+  const querystring = beforeFragment.slice(question + 1);
 
   // No querystring in url
   if (!querystring) {
