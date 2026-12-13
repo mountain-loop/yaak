@@ -59,11 +59,30 @@ describe("return point refresh", () => {
     ).toEqual(["rq_cli", "rq_mcp"]);
   });
 
+  test("a send finishing refreshes it too, since the desktop ends the way back after creating the response", async () => {
+    const { requestsTouchedBy } = await import("./requestReturnPoints");
+    expect(
+      requestsTouchedBy([
+        payload(
+          { model: "http_response", id: "rs_1", requestId: "rq_http", state: "closed" },
+          updated,
+        ),
+        payload(
+          { model: "websocket_connection", id: "wc_1", requestId: "rq_ws", state: "closed" },
+          updated,
+        ),
+      ]),
+    ).toEqual(["rq_http", "rq_ws"]);
+  });
+
   test("a response streaming in, or an unrelated model, refreshes nothing", async () => {
     const { requestsTouchedBy } = await import("./requestReturnPoints");
     expect(
       requestsTouchedBy([
-        payload({ model: "http_response", id: "rs_1", requestId: "rq_1" }, updated),
+        payload(
+          { model: "http_response", id: "rs_1", requestId: "rq_1", state: "connected" },
+          updated,
+        ),
         payload({ model: "folder", id: "fl_1" }, updated),
         payload({ model: "key_value", id: "kv_1" }, created),
       ]),

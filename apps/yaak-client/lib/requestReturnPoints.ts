@@ -36,19 +36,31 @@ const REQUEST_MODELS = ["http_request", "grpc_request", "websocket_request"];
 /**
  * The requests whose return point a batch of writes could have changed: the
  * request itself written or deleted (Load, Back, an edit that reaches the saved
- * content), or a send of it starting. Covers writes from this window, other
- * windows and other processes alike, so every open client stays in step.
+ * content), or a send of it starting or finishing. Covers writes from this
+ * window, other windows and other processes alike, so every open client stays
+ * in step.
+ *
+ * Finishing matters as much as starting: the desktop creates a response before
+ * the send reaches the step that ends the way back (it waits on plugins in
+ * between), so a refresh on creation alone can read the way back just before
+ * it ends. The closing write always comes after. Progress writes in between are
+ * left out, so a streaming body doesn't refetch on every chunk.
  */
 export function requestsTouchedBy(payloads: ModelPayload[]): string[] {
   const ids = new Set<string>();
   for (const payload of payloads) {
-    const model = payload.model as { model: string; id: string; requestId?: string };
+    const model = payload.model as {
+      model: string;
+      id: string;
+      requestId?: string;
+      state?: string;
+    };
     if (REQUEST_MODELS.includes(model.model)) {
       ids.add(model.id);
     } else if (
       SEND_MODELS.includes(model.model) &&
       payload.change.type === "upsert" &&
-      payload.change.created &&
+      (payload.change.created || model.state === "closed") &&
       model.requestId
     ) {
       ids.add(model.requestId);
