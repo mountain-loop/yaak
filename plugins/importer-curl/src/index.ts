@@ -539,11 +539,14 @@ function importCommand(parseEntries: string[], workspaceId: string) {
         value: decodePercentEncoding(parameter.value),
       })),
     };
-    filteredHeaders.push({
-      name: "Content-Type",
-      value: "application/x-www-form-urlencoded",
-      enabled: true,
-    });
+    // A command that already sets the header (DevTools always does) keeps its own value
+    if (mimeType == null) {
+      filteredHeaders.push({
+        name: "Content-Type",
+        value: "application/x-www-form-urlencoded",
+        enabled: true,
+      });
+    }
   } else if (dataParameters.length > 0) {
     const text = dataParameters
       .map(({ name, value }) => (name && value ? `${name}=${value}` : name || value))

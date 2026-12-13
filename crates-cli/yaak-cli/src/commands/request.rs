@@ -500,7 +500,7 @@ fn create(
 
         let created = ctx
             .query_manager()
-            .with_tx(|tx| tx.upsert_http_request(&request, &UpdateSource::Sync))
+            .with_tx(|tx| tx.upsert_http_request(&request, &UpdateSource::Cli))
             .map_err(|e| format!("Failed to create request: {e}"))?;
 
         println!("Created request: {}", created.id);
@@ -519,7 +519,7 @@ fn create(
 
     let created = ctx
         .query_manager()
-        .with_tx(|tx| tx.upsert_http_request(&request, &UpdateSource::Sync))
+        .with_tx(|tx| tx.upsert_http_request(&request, &UpdateSource::Cli))
         .map_err(|e| format!("Failed to create request: {e}"))?;
 
     println!("Created request: {}", created.id);
@@ -535,7 +535,7 @@ fn update(ctx: &CliContext, json: Option<String>, json_input: Option<String>) ->
     reject_mismatched_update(&patch, &existing)?;
 
     let context = "request update";
-    let source = &UpdateSource::Sync;
+    let source = &UpdateSource::Cli;
     let saved_id = match existing {
         AnyRequest::HttpRequest(existing) => {
             let updated = apply_merge_patch(&existing, &patch, &id, context)?;
@@ -578,7 +578,7 @@ fn delete(ctx: &CliContext, request_id: &str, yes: bool) -> CommandResult {
         return Ok(());
     }
 
-    let source = &UpdateSource::Sync;
+    let source = &UpdateSource::Cli;
     let deleted_id = ctx
         .query_manager()
         .with_tx(|tx| match &request {
@@ -650,7 +650,7 @@ async fn send_http_request_by_id(
     // race: the body could land in the middle of the headers, or run onto the same
     // line as the status. So buffer the body while verbose and write it once the
     // events are done. Without -v nothing else writes, so stream it straight through.
-    let body_handle = tokio::task::spawn_blocking(move || {
+    let body_handle = tokio::task::spawn_blocking(move || -> std::io::Result<Vec<u8>> {
         let mut buffered = Vec::new();
         let mut stdout = std::io::stdout();
         while let Some(chunk) = body_chunk_rx.blocking_recv() {
@@ -658,12 +658,9 @@ async fn send_http_request_by_id(
                 buffered.extend_from_slice(&chunk);
                 continue;
             }
-            if stdout.write_all(&chunk).is_err() {
-                break;
-            }
-            let _ = stdout.flush();
+            write_response_body(&mut stdout, &chunk)?;
         }
-        buffered
+        Ok(buffered)
     });
     let response_dir = ctx.data_dir().join("responses");
 
@@ -672,7 +669,7 @@ async fn send_http_request_by_id(
         blob_manager: ctx.blob_manager(),
         request_id,
         environment_id: environment,
-        update_source: UpdateSource::Sync,
+        update_source: UpdateSource::Cli,
         cookie_jar_id,
         response_dir: &response_dir,
         emit_events_to: Some(event_tx),
@@ -687,16 +684,19 @@ async fn send_http_request_by_id(
 
     // Await the events first so every `*`, `>`, and `<` line is out before the body.
     let _ = event_handle.await;
-    if let Ok(buffered) = body_handle.await
-        && !buffered.is_empty()
-    {
+    let written = body_handle.await.map_err(std::io::Error::other).flatten().and_then(|buffered| {
         let mut stdout = std::io::stdout();
-        let _ = stdout.write_all(&buffered);
-        let _ = stdout.flush();
-    }
+        write_response_body(&mut stdout, &buffered)
+    });
 
+    // A failed send is reported ahead of a failed write.
     result.map_err(|e| e.to_string())?;
-    Ok(())
+    written.map_err(|e| format!("Failed to write response body: {e}"))
+}
+
+fn write_response_body(writer: &mut impl Write, body: &[u8]) -> std::io::Result<()> {
+    writer.write_all(body)?;
+    writer.flush()
 }
 
 pub(crate) fn resolve_cookie_jar_id(
@@ -716,4 +716,41 @@ pub(crate) fn resolve_cookie_jar_id(
         .min_by_key(|jar| jar.created_at)
         .map(|jar| jar.id);
     Ok(default_cookie_jar)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::write_response_body;
+    use std::io::{self, Write};
+
+    struct FailingWriter {
+        fail_on_write: bool,
+    }
+
+    impl Write for FailingWriter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if self.fail_on_write {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::ErrorKind::PermissionDenied.into())
+        }
+    }
+
+    #[test]
+    fn write_response_body_propagates_write_error() {
+        let mut writer = FailingWriter { fail_on_write: true };
+        let error = write_response_body(&mut writer, b"response").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+    }
+
+    #[test]
+    fn write_response_body_propagates_flush_error() {
+        let mut writer = FailingWriter { fail_on_write: false };
+        let error = write_response_body(&mut writer, b"response").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    }
 }

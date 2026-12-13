@@ -122,14 +122,7 @@ impl<'a> WriteDb<'a> {
     {
         let (m, created) = self.ctx.upsert(model, &source.to_db())?;
 
-        let payload = ModelPayload {
-            model: m.clone().into(),
-            update_source: source.clone(),
-            change: ModelChangeEvent::Upsert { created },
-        };
-
-        self.record_model_change(&payload)?;
-        self.pending_events.borrow_mut().push(payload);
+        self.record_model_change(m.clone().into(), source, ModelChangeEvent::Upsert { created })?;
 
         Ok(m)
     }
@@ -140,14 +133,7 @@ impl<'a> WriteDb<'a> {
     {
         self.ctx.delete(m)?;
 
-        let payload = ModelPayload {
-            model: m.clone().into(),
-            update_source: source.clone(),
-            change: ModelChangeEvent::Delete,
-        };
-
-        self.record_model_change(&payload)?;
-        self.pending_events.borrow_mut().push(payload);
+        self.record_model_change(m.clone().into(), source, ModelChangeEvent::Delete)?;
 
         Ok(m.clone())
     }
@@ -166,9 +152,26 @@ impl<'a> WriteDb<'a> {
         Ok(m)
     }
 
-    fn record_model_change(&self, payload: &ModelPayload) -> Result<()> {
-        let payload_json = serde_json::to_string(payload)?;
-        let source_json = serde_json::to_string(&payload.update_source)?;
+    fn record_model_change(
+        &self,
+        model: AnyModel,
+        source: &UpdateSource,
+        change: ModelChangeEvent,
+    ) -> Result<()> {
+        // Older desktop pollers read only payload and stop the entire batch on an
+        // unknown source. Give them a non-window write and keep the exact source
+        // in update_source for current readers and in the in-memory event.
+        let mut payload = ModelPayload { model, update_source: source.clone(), change };
+        let payload_json = match source {
+            UpdateSource::Cli | UpdateSource::Mcp => {
+                payload.update_source = UpdateSource::Background;
+                let json = serde_json::to_string(&payload)?;
+                payload.update_source = source.clone();
+                json
+            }
+            _ => serde_json::to_string(&payload)?,
+        };
+        let source_json = serde_json::to_string(source)?;
         let change_json = serde_json::to_string(&payload.change)?;
 
         self.ctx.conn().resolve().execute(
@@ -185,6 +188,7 @@ impl<'a> WriteDb<'a> {
             ],
         )?;
 
+        self.pending_events.borrow_mut().push(payload);
         Ok(())
     }
 }

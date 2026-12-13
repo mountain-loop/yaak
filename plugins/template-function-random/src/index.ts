@@ -27,8 +27,8 @@ export const plugin: PluginDefinition = {
         },
       ],
       async onRender(_ctx: Context, args: CallTemplateFunctionArgs): Promise<string | null> {
-        const min = args.values.min ? Number.parseInt(String(args.values.min ?? "0"), 10) : 0;
-        const max = args.values.max ? Number.parseInt(String(args.values.max ?? "1"), 10) : 1;
+        const min = args.values.min ? Number.parseFloat(String(args.values.min ?? "0")) : 0;
+        const max = args.values.max ? Number.parseFloat(String(args.values.max ?? "1")) : 1;
         const decimals = args.values.decimals
           ? Number.parseInt(String(args.values.decimals ?? "0"), 10)
           : null;

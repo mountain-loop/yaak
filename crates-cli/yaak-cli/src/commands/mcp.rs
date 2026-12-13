@@ -173,13 +173,13 @@ impl McpHost for CliMcpHost {
 
     fn upsert_http_request(&self, request: &HttpRequest) -> HostResult<HttpRequest> {
         self.query_manager
-            .with_tx(|tx| tx.upsert_http_request(request, &UpdateSource::Sync))
+            .with_tx(|tx| tx.upsert_http_request(request, &UpdateSource::Mcp))
             .map_err(|e| format!("Failed to upsert HTTP request: {e}"))
     }
 
     fn delete_http_request(&self, id: &str) -> HostResult<HttpRequest> {
         self.query_manager
-            .with_tx(|tx| tx.delete_http_request_by_id(id, &UpdateSource::Sync))
+            .with_tx(|tx| tx.delete_http_request_by_id(id, &UpdateSource::Mcp))
             .map_err(|e| format!("Failed to delete HTTP request: {e}"))
     }
 
@@ -189,13 +189,13 @@ impl McpHost for CliMcpHost {
 
     fn upsert_folder(&self, folder: &Folder) -> HostResult<Folder> {
         self.query_manager
-            .with_tx(|tx| tx.upsert_folder(folder, &UpdateSource::Sync))
+            .with_tx(|tx| tx.upsert_folder(folder, &UpdateSource::Mcp))
             .map_err(|e| format!("Failed to upsert folder: {e}"))
     }
 
     fn delete_folder(&self, id: &str) -> HostResult<Folder> {
         self.query_manager
-            .with_tx(|tx| tx.delete_folder_by_id(id, &UpdateSource::Sync))
+            .with_tx(|tx| tx.delete_folder_by_id(id, &UpdateSource::Mcp))
             .map_err(|e| format!("Failed to delete folder: {e}"))
     }
 
@@ -252,7 +252,7 @@ impl McpHost for CliMcpHost {
             inherit_query_parameters: true,
             headers_rendered: None,
             environment_id: environment_id.as_deref(),
-            update_source: UpdateSource::Sync,
+            update_source: UpdateSource::Mcp,
             cookie_jar_id,
             response_dir: &self.response_dir,
             emit_events_to: None,

@@ -28,7 +28,9 @@ pub struct ModelPayload {
 #[ts(export, export_to = "gen_models.ts")]
 pub enum UpdateSource {
     Background,
+    Cli,
     Import,
+    Mcp,
     Plugin,
     Sync,
     Window { label: String },
@@ -42,7 +44,9 @@ impl UpdateSource {
     pub fn to_db(&self) -> yaak_database::UpdateSource {
         match self {
             UpdateSource::Background => yaak_database::UpdateSource::Background,
+            UpdateSource::Cli => yaak_database::UpdateSource::Cli,
             UpdateSource::Import => yaak_database::UpdateSource::Import,
+            UpdateSource::Mcp => yaak_database::UpdateSource::Mcp,
             UpdateSource::Plugin => yaak_database::UpdateSource::Plugin,
             UpdateSource::Sync => yaak_database::UpdateSource::Sync,
             UpdateSource::Window { label } => {
@@ -56,7 +60,9 @@ impl From<yaak_database::UpdateSource> for UpdateSource {
     fn from(source: yaak_database::UpdateSource) -> Self {
         match source {
             yaak_database::UpdateSource::Background => UpdateSource::Background,
+            yaak_database::UpdateSource::Cli => UpdateSource::Cli,
             yaak_database::UpdateSource::Import => UpdateSource::Import,
+            yaak_database::UpdateSource::Mcp => UpdateSource::Mcp,
             yaak_database::UpdateSource::Plugin => UpdateSource::Plugin,
             yaak_database::UpdateSource::Sync => UpdateSource::Sync,
             yaak_database::UpdateSource::Window { label } => UpdateSource::Window { label },

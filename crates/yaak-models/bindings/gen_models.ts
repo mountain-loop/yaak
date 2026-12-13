@@ -525,7 +525,9 @@ export type SyncState = {
 
 export type UpdateSource =
   | { type: "background" }
+  | { type: "cli" }
   | { type: "import" }
+  | { type: "mcp" }
   | { type: "plugin" }
   | { type: "sync" }
   | { type: "window"; label: string };

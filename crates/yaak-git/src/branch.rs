@@ -87,6 +87,7 @@ pub async fn git_delete_branch(dir: &Path, name: &str, force: bool) -> Result<Br
 }
 
 pub async fn git_merge_branch(dir: &Path, name: &str) -> Result<()> {
+    crate::reset::ensure_no_merge(dir)?;
     let out = new_binary_command(dir)
         .await?
         .args(["merge", name])
@@ -99,8 +100,9 @@ pub async fn git_merge_branch(dir: &Path, name: &str) -> Result<()> {
     let combined = format!("{}{}", stdout, stderr);
 
     if !out.status.success() {
-        // Check for merge conflicts
-        if combined.to_lowercase().contains("conflict") {
+        if crate::reset::record_merge_conflict(dir, out.status)?
+            || combined.to_lowercase().contains("conflict")
+        {
             return Err(GenericError(
                 "Merge conflicts detected. Please resolve them manually.".to_string(),
             ));
