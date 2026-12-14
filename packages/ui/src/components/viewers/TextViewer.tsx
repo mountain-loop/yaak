@@ -13,7 +13,6 @@ import { jsonPathToSegments, segmentsToJsonPath } from "../editor/json/jsonPath"
 import { LazyCodeEditor } from "../editor/LazyCodeEditor";
 import { IconButton } from "../IconButton";
 import { Input } from "../Input";
-import { decodeJsonEscapes } from "./decodeJsonEscapes";
 import { ResponseBreadcrumbBar } from "./ResponseBreadcrumbBar";
 
 export interface TextViewerProps {
@@ -230,7 +229,8 @@ export function TextViewer({
 
   // Decode unicode sequences in the text to readable characters
   if (language === "json" && pretty) {
-    body = decodeJsonEscapes(body);
+    body = decodeUnicodeLiterals(body);
+    body = body.replace(/\\\//g, "/"); // Hide unnecessary escaping of '/' by some older frameworks
   }
 
   return (
@@ -270,4 +270,12 @@ function renderCodeEditor(props: CodeEditorProps) {
 
 function rejectFilter(): Promise<string | null> {
   return Promise.reject(new Error("No filter"));
+}
+
+/** Convert \uXXXX to actual Unicode characters */
+function decodeUnicodeLiterals(text: string): string {
+  return text.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => {
+    const charCode = Number.parseInt(hex, 16);
+    return String.fromCharCode(charCode);
+  });
 }

@@ -22,6 +22,7 @@ use yaak_http::types::{
     SendableBody, SendableHttpRequest, SendableHttpRequestOptions, append_query_params,
 };
 use yaak_models::blob_manager::{BODY_CHUNK_SIZE, BlobManager, BodyChunk, BodyChunkWriter};
+use yaak_models::cookies::apply_cookie_changes;
 use yaak_models::models::{
     ClientCertificate, Cookie, CookieJar, DnsOverride, Environment, HttpRequest, HttpResponse,
     HttpResponseEvent, HttpResponseEventData, HttpResponseHeader, HttpResponseState, ProxySetting,
@@ -554,7 +555,7 @@ pub async fn send_http_request_by_id_with_plugins(
 pub async fn send_http_request_with_plugins(
     params: SendHttpRequestWithPluginsParams<'_>,
 ) -> Result<SendHttpRequestResult> {
-    let mut cookie_jar = load_cookie_jar(params.query_manager, params.cookie_jar_id.as_deref())?;
+    let cookie_jar = load_cookie_jar(params.query_manager, params.cookie_jar_id.as_deref())?;
     let mut inputs = resolve_send_inputs(
         params.query_manager,
         &params.request,
@@ -608,7 +609,7 @@ pub async fn send_http_request_with_plugins(
     })
     .await;
 
-    persist_cookies_after_send(params.query_manager, cookie_jar.as_mut(), cookie_store.as_ref())?;
+    persist_cookies_after_send(params.query_manager, cookie_jar.as_ref(), cookie_store.as_ref())?;
 
     result
 }
@@ -621,7 +622,7 @@ pub async fn send_http_request_by_id<T: TemplateCallback>(
         .connect()
         .get_http_request(params.request_id)
         .map_err(SendHttpRequestError::LoadRequest)?;
-    let mut cookie_jar = load_cookie_jar(params.query_manager, params.cookie_jar_id.as_deref())?;
+    let cookie_jar = load_cookie_jar(params.query_manager, params.cookie_jar_id.as_deref())?;
     let inputs = resolve_send_inputs(
         params.query_manager,
         &request,
@@ -649,7 +650,7 @@ pub async fn send_http_request_by_id<T: TemplateCallback>(
     })
     .await;
 
-    persist_cookies_after_send(params.query_manager, cookie_jar.as_mut(), cookie_store.as_ref())?;
+    persist_cookies_after_send(params.query_manager, cookie_jar.as_ref(), cookie_store.as_ref())?;
 
     result
 }
@@ -1160,7 +1161,7 @@ pub fn load_cookie_jar(
         .map_err(SendHttpRequestError::LoadCookieJar)
 }
 
-/// Write the cookies a send collected back to its jar.
+/// Merge a send's cookie changes into the latest version of its jar.
 ///
 /// The store is shared with the HTTP transaction, so it holds every cookie picked up along the
 /// way no matter how the send ended — including when the response arrived but the storage work
@@ -1168,23 +1169,33 @@ pub fn load_cookie_jar(
 /// transaction started leaves the store untouched, which compares equal and writes nothing.
 pub fn persist_cookies_after_send(
     query_manager: &QueryManager,
-    cookie_jar: Option<&mut CookieJar>,
+    original_jar: Option<&CookieJar>,
     cookie_store: Option<&CookieStore>,
 ) -> Result<()> {
-    let (Some(cookie_jar), Some(cookie_store)) = (cookie_jar, cookie_store) else {
+    let (Some(original_jar), Some(cookie_store)) = (original_jar, cookie_store) else {
         return Ok(());
     };
 
-    let cookies = cookie_store.get_all_cookies();
-    if cookies == cookie_jar.cookies {
+    let after = cookie_store.get_all_cookies();
+    let before = &original_jar.cookies;
+    if after == *before {
         return Ok(());
     }
 
-    cookie_jar.cookies = cookies;
     query_manager
-        .with_tx(|tx| tx.upsert_cookie_jar(cookie_jar, &UpdateSource::Background))
-        .map_err(SendHttpRequestError::PersistCookieJar)?;
-    Ok(())
+        .with_tx(|tx| {
+            let jar = match tx.get_cookie_jar(&original_jar.id) {
+                Ok(jar) => jar,
+                Err(yaak_models::error::Error::ModelNotFound(_)) => return Ok(()),
+                Err(err) => return Err(err),
+            };
+            let cookies = apply_cookie_changes(jar.cookies.clone(), before, &after);
+            if cookies != jar.cookies {
+                tx.upsert_cookie_jar(&CookieJar { cookies, ..jar }, &UpdateSource::Background)?;
+            }
+            Ok(())
+        })
+        .map_err(SendHttpRequestError::PersistCookieJar)
 }
 
 fn proxy_setting_from_settings(proxy: Option<ProxySetting>) -> HttpConnectionProxySetting {
@@ -2057,14 +2068,14 @@ mod tests {
     /// storage work that runs after a response has already arrived.
     #[test]
     fn persists_cookies_collected_before_a_failure() {
-        let (query_manager, mut cookie_jar, _temp_dir) = seed_cookie_jar();
+        let (query_manager, cookie_jar, _temp_dir) = seed_cookie_jar();
         let store = CookieStore::from_cookies(cookie_jar.cookies.clone());
         store.store_cookies_from_response(
             &"http://localhost/test".parse().expect("valid url"),
             &["session=abc123; Path=/".to_string()],
         );
 
-        persist_cookies_after_send(&query_manager, Some(&mut cookie_jar), Some(&store))
+        persist_cookies_after_send(&query_manager, Some(&cookie_jar), Some(&store))
             .expect("Failed to persist cookies");
 
         let stored =
@@ -2095,11 +2106,80 @@ mod tests {
             })
             .expect("Failed to update cookie jar");
 
-        persist_cookies_after_send(&query_manager, Some(&mut cookie_jar), Some(&store))
+        persist_cookies_after_send(&query_manager, Some(&cookie_jar), Some(&store))
             .expect("Failed to persist cookies");
 
         let stored =
             query_manager.connect().get_cookie_jar("cj_test").expect("Failed to load cookie jar");
         assert_eq!(stored.cookies, vec![cookie("newer")]);
+    }
+
+    #[test]
+    fn overlapping_sends_preserve_both_response_cookies() {
+        for headers in [
+            ["session=abc; Path=/; Secure; HttpOnly", "other=def; Path=/"],
+            ["other=def; Path=/", "session=abc; Path=/; Secure; HttpOnly"],
+        ] {
+            let (query_manager, cookie_jar, _temp_dir) = seed_cookie_jar();
+            let url = "http://127.0.0.1:3000/api/session".parse().unwrap();
+            let stores = headers.map(|_| CookieStore::from_cookies(cookie_jar.cookies.clone()));
+            for (store, header) in stores.iter().zip(headers) {
+                store.store_cookies_from_response(&url, &[header.to_string()]);
+                persist_cookies_after_send(&query_manager, Some(&cookie_jar), Some(store)).unwrap();
+            }
+
+            let jar = query_manager.connect().get_cookie_jar("cj_test").unwrap();
+            let request_store = CookieStore::from_cookies(jar.cookies);
+            let cookie_header = request_store.get_cookie_header(&url).unwrap();
+            let mut pairs: Vec<_> = cookie_header.split("; ").collect();
+            pairs.sort_unstable();
+            assert_eq!(pairs, ["other=def", "session=abc"]);
+        }
+    }
+
+    #[test]
+    fn a_send_preserves_cookie_jar_edits_made_while_it_was_in_flight() {
+        let (query_manager, mut cookie_jar, _temp_dir) = seed_cookie_jar();
+        cookie_jar.cookies = vec![cookie("deleted")];
+        cookie_jar = query_manager
+            .with_tx(|tx| tx.upsert_cookie_jar(&cookie_jar, &UpdateSource::Sync))
+            .unwrap();
+        let store = CookieStore::from_cookies(cookie_jar.cookies.clone());
+        let url = "http://localhost/api/session".parse().unwrap();
+        store.store_cookies_from_response(&url, &["session=value; Path=/".to_string()]);
+
+        query_manager
+            .with_tx(|tx| {
+                tx.upsert_cookie_jar(
+                    &CookieJar {
+                        name: "Renamed".to_string(),
+                        cookies: vec![cookie("added")],
+                        ..cookie_jar.clone()
+                    },
+                    &UpdateSource::Sync,
+                )
+            })
+            .unwrap();
+        persist_cookies_after_send(&query_manager, Some(&cookie_jar), Some(&store)).unwrap();
+
+        let jar = query_manager.connect().get_cookie_jar("cj_test").unwrap();
+        assert_eq!(jar.name, "Renamed");
+        assert_eq!(jar.cookies, vec![cookie("added"), cookie("session")]);
+    }
+
+    #[test]
+    fn a_send_does_not_recreate_a_deleted_cookie_jar() {
+        let (query_manager, cookie_jar, _temp_dir) = seed_cookie_jar();
+        let store = CookieStore::from_cookies(cookie_jar.cookies.clone());
+        let url = "http://localhost/api/session".parse().unwrap();
+        store.store_cookies_from_response(&url, &["session=value; Path=/".to_string()]);
+
+        query_manager.with_tx(|tx| tx.delete_cookie_jar(&cookie_jar, &UpdateSource::Sync)).unwrap();
+        persist_cookies_after_send(&query_manager, Some(&cookie_jar), Some(&store)).unwrap();
+
+        assert!(matches!(
+            query_manager.connect().get_cookie_jar("cj_test"),
+            Err(yaak_models::error::Error::ModelNotFound(_)),
+        ));
     }
 }
