@@ -12,6 +12,7 @@ use tauri::{AppHandle, Manager, Runtime, State, WebviewWindow};
 use tokio::sync::{Mutex, mpsc};
 use tokio_tungstenite::tungstenite::Message;
 use url::Url;
+use yaak::send::persist_cookies_after_send;
 use yaak_commands::resolve::resolve_websocket_request;
 use yaak_crypto::manager::EncryptionManager;
 use yaak_http::cookies::CookieStore;
@@ -269,7 +270,7 @@ pub async fn cmd_ws_connect<R: Runtime>(
         }
     }
 
-    let mut cookie_jar = match (
+    let cookie_jar = match (
         resolved_settings.send_cookies.value || resolved_settings.store_cookies.value,
         cookie_jar_id,
     ) {
@@ -360,7 +361,7 @@ pub async fn cmd_ws_connect<R: Runtime>(
         .collect::<Vec<HttpResponseHeader>>();
 
     if let (true, Some(cookie_jar), Some(store)) =
-        (resolved_settings.store_cookies.value, cookie_jar.as_mut(), cookie_store.as_ref())
+        (resolved_settings.store_cookies.value, cookie_jar.as_ref(), cookie_store.as_ref())
     {
         let set_cookie_headers = response
             .headers()
@@ -371,8 +372,12 @@ pub async fn cmd_ws_connect<R: Runtime>(
 
         if !set_cookie_headers.is_empty() {
             store.store_cookies_from_response(&convert_ws_url_to_http(&url), &set_cookie_headers);
-            cookie_jar.cookies = store.get_all_cookies();
-            app_handle.with_tx(|tx| tx.upsert_cookie_jar(cookie_jar, &UpdateSource::Background))?;
+            persist_cookies_after_send(
+                app_handle.db_manager().inner(),
+                Some(cookie_jar),
+                Some(store),
+            )
+            .map_err(yaak::Error::from)?;
         }
     }
 
