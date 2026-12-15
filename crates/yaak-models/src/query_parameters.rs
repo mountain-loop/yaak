@@ -56,7 +56,12 @@ impl InheritedQueryParameters {
             if !p.enabled && self.0.is_empty() {
                 continue;
             }
-            let name = parse_and_render(&p.name, vars, callback, options).await?;
+            // Disabled rows can shadow a parent only if their name resolves.
+            let name = match parse_and_render(&p.name, vars, callback, options).await {
+                Ok(name) => name,
+                Err(_) if !p.enabled => continue,
+                Err(err) => return Err(err),
+            };
             claimed.insert(name.clone());
             if p.enabled {
                 let value = parse_and_render(&p.value, vars, callback, options).await?;
@@ -89,11 +94,20 @@ impl InheritedQueryParameters {
         }
 
         let mut inherited = Vec::new();
-        for layer in self.0 {
+        let mut layers = self.0.into_iter().peekable();
+        while let Some(layer) = layers.next() {
             let mut names = Vec::new();
             let mut rows = Vec::new();
             for p in layer {
-                let name = parse_and_render(&p.name, vars, callback, options).await?;
+                if !p.enabled && layers.peek().is_none() {
+                    continue;
+                }
+                // Disabled rows can shadow a parent only if their name resolves.
+                let name = match parse_and_render(&p.name, vars, callback, options).await {
+                    Ok(name) => name,
+                    Err(_) if !p.enabled => continue,
+                    Err(err) => return Err(err),
+                };
                 if placeholders.remove(name.as_str()) {
                     // Substitution consumes the local path row. Carry its claim
                     // forward in case a plugin sends the rendered request.
