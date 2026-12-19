@@ -58,6 +58,42 @@ describe("importer-postman", () => {
     ]);
   });
 
+  test("Preserves requests supplied as a URL or just a raw URL field", () => {
+    const url = "https://example.com/items?sort=price";
+    const result = convertPostman(
+      JSON.stringify({
+        info: {
+          name: "URL requests",
+          schema: "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+        },
+        item: [
+          { name: "List", request: url },
+          { name: "Create", request: { method: "POST", url: { raw: url } } },
+          {
+            name: "Filtered",
+            request: {
+              url: {
+                raw: url + "#list",
+                query: [{ key: "sort", value: "price", disabled: true }],
+                hash: "list",
+              },
+            },
+          },
+        ],
+      }),
+    );
+
+    expect(result?.resources.httpRequests).toMatchObject([
+      { name: "List", url, method: "GET", urlParameters: [] },
+      { name: "Create", url, method: "POST", urlParameters: [] },
+      {
+        name: "Filtered",
+        url: "https://example.com/items#list",
+        urlParameters: [{ name: "sort", value: "price", enabled: false }],
+      },
+    ]);
+  });
+
   test("Imports url.path when it is a string instead of an array", () => {
     const result = convertPostman(
       JSON.stringify({
