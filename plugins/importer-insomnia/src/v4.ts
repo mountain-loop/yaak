@@ -26,6 +26,10 @@ export function convertInsomniaV4(parsed: any) {
   const workspacesToImport = parsed.resources.filter(
     (r: any) => isJSObject(r) && r._type === "workspace",
   );
+  const allEnvironments = parsed.resources.filter(
+    (r: any) => isJSObject(r) && r._type === "environment",
+  );
+
   for (const w of workspacesToImport) {
     resources.workspaces.push({
       id: keys.own(w._id),
@@ -35,9 +39,20 @@ export function convertInsomniaV4(parsed: any) {
       name: w.name,
       description: w.description || undefined,
     });
-    const environmentsToImport = parsed.resources.filter(
-      (r: any) => isJSObject(r) && r._type === "environment",
-    );
+    // The resources are one flat list for every workspace in the export, so
+    // keep this workspace's base environment and the ones nested below it,
+    // wherever they appear in the list.
+    const owners = new Set<string>([w._id]);
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const e of allEnvironments) {
+        if (owners.has(e.parentId) && !owners.has(e._id)) {
+          owners.add(e._id);
+          grew = true;
+        }
+      }
+    }
+    const environmentsToImport = allEnvironments.filter((e: any) => owners.has(e._id));
     resources.environments.push(
       ...environmentsToImport.map((r: any) => importEnvironment(r, w._id, keys)),
     );
