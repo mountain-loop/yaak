@@ -478,17 +478,26 @@ function importCommand(parseEntries: string[], workspaceId: string) {
     // ("...==") and any value containing "=" must survive intact.
     const parts = splitOnce(str, "=");
     const name = parts[0] ?? "";
-    const value = parts[1] ?? "";
-    const item: { name: string; value?: string; file?: string; enabled: boolean } = {
+    const { content, contentType, filename } = parseFormFieldOptions(parts[1] ?? "");
+    const item: {
+      name: string;
+      value?: string;
+      file?: string;
+      contentType?: string;
+      filename?: string;
+      enabled: boolean;
+    } = {
       name,
       enabled: true,
     };
 
-    if (value.indexOf("@") === 0) {
-      item.file = value.slice(1);
+    if (content.indexOf("@") === 0) {
+      item.file = content.slice(1);
     } else {
-      item.value = value;
+      item.value = content;
     }
+    if (contentType != null) item.contentType = contentType;
+    if (filename != null) item.filename = filename;
 
     return item;
   });
@@ -652,6 +661,51 @@ const getPairValue = <T extends string | boolean>(
 
   return defaultValue;
 };
+
+/**
+ * Split the `;type=` and `;filename=` options off a `-F` field value.
+ *
+ * `-F 'file=@photo.png;type=image/png'` sends photo.png as image/png, so the
+ * options are not part of the path or the text. Only these two options are
+ * read; a `;` that is not followed by one of them stays in the value (so
+ * `;type=text/plain;charset=utf-8` keeps its charset), and a double-quoted
+ * value (`@"a;b.png"`) is taken whole.
+ */
+function parseFormFieldOptions(raw: string): {
+  content: string;
+  contentType?: string;
+  filename?: string;
+} {
+  let content = raw;
+  let rest = "";
+
+  const quoted = raw.match(/^(@?)"((?:[^"\\]|\\.)*)"(;.*)?$/);
+  if (quoted) {
+    content = (quoted[1] ?? "") + (quoted[2] ?? "").replace(/\\(.)/g, "$1");
+    rest = quoted[3] ?? "";
+  } else {
+    const index = raw.search(/;\s*(?:type|filename)=/i);
+    if (index > -1) {
+      content = raw.slice(0, index);
+      rest = raw.slice(index);
+    }
+  }
+
+  const result: { content: string; contentType?: string; filename?: string } = { content };
+  for (const option of rest.matchAll(
+    /;\s*(type|filename)=("(?:[^"\\]|\\.)*"|(?:[^;]|;(?!\s*(?:type|filename|headers|encoder|format)=))*)/gi,
+  )) {
+    const raw = option[2] ?? "";
+    // curl removes backslash escapes only inside double quotes.
+    const value = /^".*"$/.test(raw) ? raw.slice(1, -1).replace(/\\(.)/g, "$1") : raw;
+    if (option[1]?.toLowerCase() === "type") {
+      result.contentType = value.trim();
+    } else {
+      result.filename = value;
+    }
+  }
+  return result;
+}
 
 function splitOnce(str: string, sep: string): string[] {
   const index = str.indexOf(sep);

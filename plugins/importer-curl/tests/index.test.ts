@@ -1088,6 +1088,56 @@ describe("importer-curl", () => {
     });
   });
 
+  // `-F name=@file;type=mime;filename=name` carries options after the content.
+  // They used to stay glued to the value, so the file path was never found.
+  test("Reads type and filename options of -F fields", () => {
+    const result = convertCurl(
+      "curl -F 'avatar=@photo.png;type=image/png' -F 'doc=@/tmp/a.txt;filename=b.txt' " +
+        "-F 'note=hello;type=text/plain' -F 'sp=@s.txt; type=text/csv' " +
+        "-F 'cs=@c.txt;type=text/plain;charset=utf-8;filename=d.txt' https://yaak.app",
+    );
+    expect(result?.resources.httpRequests[0]?.body).toEqual({
+      form: [
+        { name: "avatar", enabled: true, file: "photo.png", contentType: "image/png" },
+        { name: "doc", enabled: true, file: "/tmp/a.txt", filename: "b.txt" },
+        { name: "note", enabled: true, value: "hello", contentType: "text/plain" },
+        { name: "sp", enabled: true, file: "s.txt", contentType: "text/csv" },
+        {
+          name: "cs",
+          enabled: true,
+          file: "c.txt",
+          contentType: "text/plain;charset=utf-8",
+          filename: "d.txt",
+        },
+      ],
+    });
+  });
+
+  test("Keeps a quoted -F path and a semicolon that is not an option", () => {
+    const result = convertCurl(
+      `curl -F 'a=@"my;file.png";type=image/png' -F 'b=x;y=z' -F 'c="hello"' https://yaak.app`,
+    );
+    expect(result?.resources.httpRequests[0]?.body).toEqual({
+      form: [
+        { name: "a", enabled: true, file: "my;file.png", contentType: "image/png" },
+        { name: "b", enabled: true, value: "x;y=z" },
+        { name: "c", enabled: true, value: "hello" },
+      ],
+    });
+  });
+
+  test("Keeps backslashes of an unquoted -F filename", () => {
+    const result = convertCurl(
+      String.raw`curl -F 'f=@a.txt;filename=C:\dir\a.txt' -F 'g=@b.txt;filename="x\"y.txt"' https://yaak.app`,
+    );
+    expect(result?.resources.httpRequests[0]?.body).toEqual({
+      form: [
+        { name: "f", enabled: true, file: "a.txt", filename: String.raw`C:\dir\a.txt` },
+        { name: "g", enabled: true, file: "b.txt", filename: 'x"y.txt' },
+      ],
+    });
+  });
+
   test("Emits no source keys", () => {
     expect(convertCurl("curl https://yaak.app")).not.toHaveProperty("sourceKeys");
   });
