@@ -1021,6 +1021,18 @@ describe("importer-curl", () => {
     ]);
   });
 
+  test("Imports --form-string values as literal text", () => {
+    expect(
+      convertCurl("curl --form-string 'handle=@yaak' --form-string 'xml=<a>1</a>' https://yaak.app")
+        ?.resources.httpRequests[0]?.body,
+    ).toEqual({
+      form: [
+        { name: "handle", value: "@yaak", enabled: true },
+        { name: "xml", value: "<a>1</a>", enabled: true },
+      ],
+    });
+  });
+
   // curl sends the query string verbatim and does not require valid
   // percent-encoding, so a stray `%` is an ordinary value. It used to throw
   // URIError and fail the whole import.
@@ -1031,6 +1043,18 @@ describe("importer-curl", () => {
       urlParameters: [
         { name: "discount", value: "50%", enabled: true },
         { name: "name", value: "a b", enabled: true },
+      ],
+    });
+  });
+
+  test("Keeps the order of mixed --form and --form-string fields", () => {
+    expect(
+      convertCurl("curl --form-string 'tag=@first' -F 'tag=second' https://yaak.app")?.resources
+        .httpRequests[0]?.body,
+    ).toEqual({
+      form: [
+        { name: "tag", value: "@first", enabled: true },
+        { name: "tag", value: "second", enabled: true },
       ],
     });
   });

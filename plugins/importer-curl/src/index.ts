@@ -30,6 +30,7 @@ const SUPPORTED_FLAGS = [
   ["data-urlencode"],
   ["digest"], // Apply auth as digest
   ["form", "F"], // Add multipart data
+  ["form-string"], // Add multipart text, taken literally
   ["get", "G"], // Put the post data in the URL
   ["header", "H"],
   ["request", "X"], // Request method
@@ -296,6 +297,8 @@ function importCommand(parseEntries: string[], workspaceId: string) {
   // Collect all the flags //
   // ~~~~~~~~~~~~~~~~~~~~~ //
   const flagsByName: FlagsByName = {};
+  // Multipart fields in command order, which the per-flag lists above lose
+  const formArgs: { value: string; literal: boolean }[] = [];
   const singletons: string[] = [];
 
   // Start at 1 so we can skip the ^curl part
@@ -337,6 +340,9 @@ function importCommand(parseEntries: string[], workspaceId: string) {
 
       flagsByName[name] = flagsByName[name] || [];
       flagsByName[name]?.push(value);
+      if (name === "form" || name === "F" || name === "form-string") {
+        formArgs.push({ value: value as string, literal: name === "form-string" });
+      }
     } else if (parseEntry) {
       singletons.push(parseEntry);
     }
@@ -479,10 +485,7 @@ function importCommand(parseEntries: string[], workspaceId: string) {
   const dataParameters = pairsToDataParameters(flagsByName);
 
   // Body (Multipart Form Data from -F flags)
-  const formDataParams = [
-    ...((flagsByName.form as string[] | undefined) || []),
-    ...((flagsByName.F as string[] | undefined) || []),
-  ].map((str) => {
+  const formDataParams = formArgs.map(({ value: str, literal }) => {
     // splitOnce for the same reason as --url-query above: base64 padding
     // ("...==") and any value containing "=" must survive intact.
     const parts = splitOnce(str, "=");
@@ -493,7 +496,7 @@ function importCommand(parseEntries: string[], workspaceId: string) {
       enabled: true,
     };
 
-    if (value.indexOf("@") === 0) {
+    if (!literal && value.indexOf("@") === 0) {
       item.file = value.slice(1);
     } else {
       item.value = value;

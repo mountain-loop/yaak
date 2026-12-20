@@ -122,8 +122,8 @@ describe("exporter-curl", () => {
     ).toEqual(
       [
         `curl -X PUT 'https://yaak.app'`,
-        `--form 'a=aaa'`,
-        `--form 'b=bbb'`,
+        `--form-string 'a=aaa'`,
+        `--form-string 'b=bbb'`,
         "--form 'f=@/foo/bar.png;type=image/png'",
       ].join(" \\\n  "),
     );
@@ -485,5 +485,55 @@ describe("exporter-curl", () => {
         },
       }),
     ).toEqual([`curl 'https://yaak.app'`].join(" \\\n  "));
+  });
+
+  test("Exports the file of a binary body", async () => {
+    expect(
+      await convertToCurl({
+        url: "https://yaak.app",
+        method: "POST",
+        bodyType: "binary",
+        body: { filePath: "/my files/it's.bin", text: "stale" },
+      }),
+    ).toEqual(
+      [`curl -X POST 'https://yaak.app'`, `--data-binary '@/my files/it'\\''s.bin'`].join(
+        " \\\n  ",
+      ),
+    );
+  });
+
+  test("Exports no data for a binary body without a file", async () => {
+    expect(
+      await convertToCurl({
+        url: "https://yaak.app",
+        method: "POST",
+        bodyType: "binary",
+        body: {},
+      }),
+    ).toEqual(`curl -X POST 'https://yaak.app'`);
+  });
+
+  test("Keeps form text literal", async () => {
+    expect(
+      await convertToCurl({
+        url: "https://yaak.app",
+        method: "POST",
+        bodyType: "multipart/form-data",
+        body: {
+          form: [
+            { name: "handle", value: "@yaak" },
+            { name: "xml", value: "<a>1</a>" },
+            { name: "opts", value: "hello;type=text/plain" },
+          ],
+        },
+      }),
+    ).toEqual(
+      [
+        `curl -X POST 'https://yaak.app'`,
+        `--form-string 'handle=@yaak'`,
+        `--form-string 'xml=<a>1</a>'`,
+        `--form-string 'opts=hello;type=text/plain'`,
+      ].join(" \\\n  "),
+    );
   });
 });

@@ -91,7 +91,8 @@ export async function convertToCurl(request: Partial<HttpRequest>) {
         // argument needs quoting like every other one.
         xs.push("--form", quote(v));
       } else {
-        xs.push("--form", quote(`${p.name}=${p.value}`));
+        // `--form` reads `@`/`<` values from a local file and interprets `;type=`.
+        xs.push("--form-string", quote(`${p.name}=${p.value}`));
       }
       xs.push(NEWLINE);
     }
@@ -103,6 +104,12 @@ export async function convertToCurl(request: Partial<HttpRequest>) {
     };
     xs.push("--data", quote(JSON.stringify(body)));
     xs.push(NEWLINE);
+  } else if (type === "binary") {
+    // The body is the file itself, and any leftover `text` is never sent.
+    if (typeof request.body?.filePath === "string" && request.body.filePath) {
+      xs.push("--data-binary", quote(`@${request.body.filePath}`));
+      xs.push(NEWLINE);
+    }
   } else if (type !== "none" && typeof request.body?.text === "string") {
     xs.push("--data", quote(request.body.text));
     xs.push(NEWLINE);
