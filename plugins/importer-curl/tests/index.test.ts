@@ -1021,6 +1021,20 @@ describe("importer-curl", () => {
     ]);
   });
 
+  // curl sends the query string verbatim and does not require valid
+  // percent-encoding, so a stray `%` is an ordinary value. It used to throw
+  // URIError and fail the whole import.
+  test("Keeps a stray percent sign in the URL query string", () => {
+    const result = convertCurl("curl 'https://yaak.app/?discount=50%&name=a%20b'");
+    expect(result?.resources.httpRequests[0]).toMatchObject({
+      url: "https://yaak.app/",
+      urlParameters: [
+        { name: "discount", value: "50%", enabled: true },
+        { name: "name", value: "a b", enabled: true },
+      ],
+    });
+  });
+
   test("Emits no source keys", () => {
     expect(convertCurl("curl https://yaak.app")).not.toHaveProperty("sourceKeys");
   });
