@@ -353,8 +353,8 @@ function importCommand(parseEntries: string[], workspaceId: string) {
     search?.split("&").map((p) => {
       const v = splitOnce(p, "=");
       return {
-        name: decodeURIComponent(v[0] ?? ""),
-        value: decodeURIComponent(v[1] ?? ""),
+        name: decodePercentEncoding(v[0]),
+        value: decodePercentEncoding(v[1]),
         enabled: true,
       };
     }) ?? [];
@@ -622,7 +622,7 @@ interface DataParameter {
 }
 
 /**
- * Decode a percent-encoded form value, keeping it as-is when it is not one.
+ * Decode a percent-encoded form or query value, keeping it as-is when it is not one.
  *
  * Yaak's form editor holds decoded values and re-encodes them on send, so a
  * `-d` value has to be decoded on the way in. But curl sends that value

@@ -192,4 +192,8 @@ describe("exporter-curl", () => {
     expect(command).toContain(`'{"note":"don'\\''t stop"}'`);
     expect(command).toContain(`'x-note: it'\\''s fine'`);
   });
+
+  test.each(["localhost:50051", "http://localhost:50051"])("Plaintext for %s", async (url) => {
+    expect(await convert({ url }, [])).toEqual("grpcurl -plaintext localhost:50051");
+  });
 });

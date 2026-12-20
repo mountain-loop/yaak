@@ -71,6 +71,15 @@ impl CookieStore {
             if let Some(cookie) = parse_set_cookie(header_value, url) {
                 // Remove any existing cookie with the same name, domain and path
                 cookies.retain(|existing| !cookies_match(existing, &cookie));
+                // An already expired cookie is how a server deletes one (RFC 6265 Section 5.3,
+                // step 11), so it evicts the old cookie and is not stored itself.
+                if is_expired(&cookie, &SystemTime::now()) {
+                    debug!(
+                        "Ignoring expired cookie: {} for domain {:?}",
+                        cookie.name, cookie.domain
+                    );
+                    continue;
+                }
                 debug!("Storing cookie: {} for domain {:?}", cookie.name, cookie.domain);
                 cookies.push(cookie);
             }
@@ -79,13 +88,8 @@ impl CookieStore {
 
     /// Check if a cookie matches the given URL
     fn cookie_matches(&self, cookie: &Cookie, url: &Url, now: &SystemTime) -> bool {
-        // Check expiration
-        if let CookieExpires::AtUtc(expiry_str) = &cookie.expires {
-            if let Ok(expiry) = parse_cookie_date(expiry_str) {
-                if expiry < *now {
-                    return false;
-                }
-            }
+        if is_expired(cookie, now) {
+            return false;
         }
 
         // Check domain
@@ -121,6 +125,17 @@ impl CookieStore {
     }
 }
 
+/// Check if a cookie has passed its expiry time. Uses `<=` so that `Max-Age=0`, which
+/// expires at the current second, counts as expired right away.
+fn is_expired(cookie: &Cookie, now: &SystemTime) -> bool {
+    match &cookie.expires {
+        CookieExpires::AtUtc(expiry_str) => {
+            parse_cookie_date(expiry_str).is_ok_and(|expiry| expiry <= *now)
+        }
+        _ => false,
+    }
+}
+
 /// Get a stored cookie value by name, optionally scoped to an exact stored domain.
 pub fn get_cookie_value_from_jar(
     cookies: impl IntoIterator<Item = Cookie>,
@@ -128,9 +143,10 @@ pub fn get_cookie_value_from_jar(
     domain: Option<&str>,
 ) -> Option<String> {
     let domain = domain.and_then(normalize_cookie_domain_filter);
+    let now = SystemTime::now();
 
     cookies.into_iter().find_map(|cookie| {
-        if cookie.name != name {
+        if cookie.name != name || is_expired(&cookie, &now) {
             return None;
         }
 
@@ -563,6 +579,37 @@ mod tests {
         )];
 
         assert_eq!(get_cookie_value_from_jar(cookies, "co-auth", Some("example.com")), None);
+    }
+
+    #[test]
+    fn test_expired_set_cookie_deletes_stored_cookie() {
+        // RFC 6265 Section 5.3 step 11: a cookie that is already expired evicts the
+        // matching cookie and is not stored itself.
+        let url = Url::parse("https://example.com/").unwrap();
+        for deletion in [
+            "session=gone; Max-Age=0",
+            "session=gone; Expires=Thu, 01 Jan 1970 00:00:00 GMT",
+        ] {
+            let store = CookieStore::new();
+            store.store_cookies_from_response(&url, &["session=abc".to_string()]);
+            assert_eq!(store.get_cookie_header(&url), Some("session=abc".to_string()));
+
+            store.store_cookies_from_response(&url, &[deletion.to_string()]);
+
+            assert!(store.get_cookie_header(&url).is_none(), "{deletion}");
+            assert!(store.get_all_cookies().is_empty(), "{deletion}");
+        }
+    }
+
+    #[test]
+    fn test_get_cookie_value_ignores_expired_cookies() {
+        let mut expired = cookie("session=old", CookieDomain::HostOnly("example.com".to_string()));
+        expired.expires = CookieExpires::AtUtc("1".to_string());
+        let mut live = cookie("other=new", CookieDomain::HostOnly("example.com".to_string()));
+        live.expires = CookieExpires::AtUtc("4102444800".to_string());
+
+        assert_eq!(get_cookie_value_from_jar(vec![expired], "session", None), None);
+        assert_eq!(get_cookie_value_from_jar(vec![live], "other", None), Some("new".to_string()));
     }
 
     #[test]
