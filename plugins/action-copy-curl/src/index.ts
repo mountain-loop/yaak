@@ -91,9 +91,8 @@ export async function convertToCurl(request: Partial<HttpRequest>) {
         // argument needs quoting like every other one.
         xs.push("--form", quote(v));
       } else {
-        // `--form` reads a value starting with `@` or `<` from a local file.
-        const flag = /^[@<]/.test(p.value ?? "") ? "--form-string" : "--form";
-        xs.push(flag, quote(`${p.name}=${p.value}`));
+        // `--form` reads `@`/`<` values from a local file and interprets `;type=`.
+        xs.push("--form-string", quote(`${p.name}=${p.value}`));
       }
       xs.push(NEWLINE);
     }

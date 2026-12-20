@@ -122,8 +122,8 @@ describe("exporter-curl", () => {
     ).toEqual(
       [
         `curl -X PUT 'https://yaak.app'`,
-        `--form 'a=aaa'`,
-        `--form 'b=bbb'`,
+        `--form-string 'a=aaa'`,
+        `--form-string 'b=bbb'`,
         "--form 'f=@/foo/bar.png;type=image/png'",
       ].join(" \\\n  "),
     );
@@ -513,7 +513,7 @@ describe("exporter-curl", () => {
     ).toEqual(`curl -X POST 'https://yaak.app'`);
   });
 
-  test("Keeps form text starting with @ or < literal", async () => {
+  test("Keeps form text literal", async () => {
     expect(
       await convertToCurl({
         url: "https://yaak.app",
@@ -523,6 +523,7 @@ describe("exporter-curl", () => {
           form: [
             { name: "handle", value: "@yaak" },
             { name: "xml", value: "<a>1</a>" },
+            { name: "opts", value: "hello;type=text/plain" },
           ],
         },
       }),
@@ -531,6 +532,7 @@ describe("exporter-curl", () => {
         `curl -X POST 'https://yaak.app'`,
         `--form-string 'handle=@yaak'`,
         `--form-string 'xml=<a>1</a>'`,
+        `--form-string 'opts=hello;type=text/plain'`,
       ].join(" \\\n  "),
     );
   });

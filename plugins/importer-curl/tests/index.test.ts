@@ -1047,6 +1047,18 @@ describe("importer-curl", () => {
     });
   });
 
+  test("Keeps the order of mixed --form and --form-string fields", () => {
+    expect(
+      convertCurl("curl --form-string 'tag=@first' -F 'tag=second' https://yaak.app")?.resources
+        .httpRequests[0]?.body,
+    ).toEqual({
+      form: [
+        { name: "tag", value: "@first", enabled: true },
+        { name: "tag", value: "second", enabled: true },
+      ],
+    });
+  });
+
   test("Emits no source keys", () => {
     expect(convertCurl("curl https://yaak.app")).not.toHaveProperty("sourceKeys");
   });
