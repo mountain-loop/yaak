@@ -2,8 +2,10 @@ name: Release App Artifacts
 on:
   push:
     tags: [v*]
-  # The Yaak Proxy dry run only: builds, signs and notarizes the proxy for the chosen ref and
-  # keeps the results as workflow artifacts. It never builds Yaak, releases, tags or publishes.
+  # Dry runs only: the Yaak Proxy dry run builds, signs and notarizes the proxy for the chosen
+  # ref, and the AppImage dry run builds Yaak's Linux AppImage and .deb unsigned and checks
+  # their update support. Both keep the results as workflow artifacts. They never build a Yaak
+  # release, tag or publish.
   workflow_dispatch:
     inputs:
       proxy_dry_run:
@@ -16,6 +18,16 @@ on:
         type: string
         required: true
         default: "0.0.1-dryrun"
+      appimage_dry_run:
+        description: "Dry-run the Linux AppImage update information and .zsync (artifacts only; nothing is released)"
+        type: boolean
+        required: false
+        default: false
+      appimage_version:
+        description: "Version to stamp into the AppImage dry run (a -beta version checks that betas embed nothing)"
+        type: string
+        required: false
+        default: "0.0.1"
 
 jobs:
   build-artifacts:
@@ -132,6 +144,28 @@ jobs:
         env:
           YAAK_VERSION: ${{ github.ref_name }}
 
+      # The AppImage's update information, which linuxdeploy embeds before Tauri signs it
+      # (stable tags only; betas carry none, see scripts/appimage-update.mjs), and the names
+      # the zsync step below expects.
+      - name: Prepare AppImage update information (Linux only)
+        if: matrix.os == 'ubuntu'
+        run: node scripts/appimage-update.mjs release-env --tag "$GITHUB_REF_NAME"
+
+      # A re-run rebuilds and replaces the AppImage, so drop the .zsync an earlier attempt
+      # uploaded first: if this attempt never uploads its own, the release lacks one (which the
+      # website's release check reports) rather than keeping one for other bytes.
+      - name: Remove an earlier attempt's AppImage zsync (Linux only)
+        if: matrix.os == 'ubuntu'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if names="$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' 2>/dev/null)"; then
+            if printf '%s\n' "$names" | grep -qxF "$YAAK_APPIMAGE_ZSYNC"; then
+              gh release delete-asset "$GITHUB_REF_NAME" "$YAAK_APPIMAGE_ZSYNC" --yes
+            fi
+          fi
+
       - name: Sign vendored binaries (macOS only)
         if: matrix.os == 'macos'
         env:
@@ -188,6 +222,30 @@ jobs:
           prerelease: true
           projectPath: ./crates-tauri/yaak-app-client
           args: "${{ matrix.args }}"
+
+      # Checks the final, signed AppImage tauri-action uploaded against the tag, its runtime's
+      # architecture and update information, and the .deb's desktop entry, then makes its
+      # .zsync from those bytes, rebuilds the AppImage from it offline, uploads it beside the
+      # AppImage and checks the release holds both as built here. zsync is installed only now, so
+      # appimagetool never makes a .zsync of its own during the build. The .zsync stays out of
+      # latest.json, which tauri-action writes from its own artifacts.
+      - name: Make and upload the AppImage zsync (Linux only)
+        if: matrix.os == 'ubuntu'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y zsync
+          node scripts/appimage-update.mjs zsync --tag "$GITHUB_REF_NAME"
+          zsync="target/release/bundle/appimage/$YAAK_APPIMAGE_ZSYNC"
+          for attempt in 1 2 3 4; do
+            if gh release upload "$GITHUB_REF_NAME" "$zsync" --clobber; then break; fi
+            if [ "$attempt" -eq 4 ]; then exit 1; fi
+            sleep 10
+          done
+          release_id="$(gh release view "$GITHUB_REF_NAME" --json databaseId --jq .databaseId)"
+          gh api "repos/$GITHUB_REPOSITORY/releases/$release_id/assets?per_page=100" > "$RUNNER_TEMP/release-assets.json"
+          node scripts/appimage-update.mjs check-release --tag "$GITHUB_REF_NAME" --assets "$RUNNER_TEMP/release-assets.json"
 
       # Snapshot before the per-machine build overwrites the regular NSIS bundle/signature.
       - name: Snapshot Tauri bundles
@@ -247,6 +305,103 @@ jobs:
         with:
           name: release-${{ github.ref_name }}-${{ matrix.platform }}-${{ matrix.yaak_arch }}-${{ github.run_id }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/yaak-release-artifacts/
+          retention-days: 7
+          if-no-files-found: warn
+
+  # The AppImage dry run (workflow_dispatch): the Linux build's AppImage and .deb, unsigned,
+  # through the same update information, AppImage checks and .zsync as a release, for both
+  # architectures. Its .zsync points at a release that doesn't exist; nothing is uploaded to one.
+  appimage-dry-run:
+    if: >-
+      github.repository == 'mountain-loop/yaak' &&
+      github.event_name == 'workflow_dispatch' && inputs.appimage_dry_run
+    name: AppImage dry run
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: "ubuntu-22.04"
+            yaak_arch: "x64"
+          - platform: "ubuntu-22.04-arm"
+            yaak_arch: "arm64"
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: 240
+    env:
+      APPIMAGE_TAG: v${{ inputs.appimage_version }}
+    steps:
+      - name: Checkout yaakapp/app
+        uses: actions/checkout@v4
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@v1
+        with:
+          node-version: "24"
+          cache: true
+
+      - name: install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ci
+          cache-on-failure: true
+
+      # As the release build's Linux dependencies (see build-artifacts for clang-18)
+      - name: install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libnss3 patchelf xdg-utils
+          wget -qO /tmp/llvm.sh https://apt.llvm.org/llvm.sh
+          chmod +x /tmp/llvm.sh
+          sudo /tmp/llvm.sh 18
+          echo "CC_wasm32_unknown_unknown=/usr/bin/clang-18" >> "$GITHUB_ENV"
+          echo "AR_wasm32_unknown_unknown=/usr/bin/llvm-ar-18" >> "$GITHUB_ENV"
+
+      - name: Install Protoc for plugin-runtime
+        uses: arduino/setup-protoc@v3
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - run: vp install
+      - run: npm run bootstrap
+        env:
+          YAAK_TARGET_ARCH: ${{ matrix.yaak_arch }}
+
+      - name: Set version
+        run: npm run replace-version
+        env:
+          YAAK_VERSION: ${{ env.APPIMAGE_TAG }}
+
+      - name: Prepare AppImage update information
+        run: node scripts/appimage-update.mjs release-env --tag "$APPIMAGE_TAG"
+
+      - name: Build the AppImage and .deb
+        working-directory: crates-tauri/yaak-app-client
+        env:
+          YAAK_TARGET_ARCH: ${{ matrix.yaak_arch }}
+        run: >-
+          node ../../node_modules/@tauri-apps/cli/tauri.js build
+          --bundles deb,appimage
+          --config ./tauri.release.conf.json
+          --config '{"build":{"features":["updater","license","wry"]},"bundle":{"createUpdaterArtifacts":false}}'
+
+      - name: Check the AppImage and make its .zsync
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y zsync
+          node scripts/appimage-update.mjs zsync --tag "$APPIMAGE_TAG"
+          appimage="target/release/bundle/appimage/$YAAK_APPIMAGE"
+          echo "Embedded update information: $("$appimage" --appimage-updateinformation || true)"
+          head -c 1024 "$appimage.zsync" | sed -n '1,/^$/p'
+
+      - name: Keep the AppImage and .zsync as workflow artifacts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: appimage-dry-run-${{ inputs.appimage_version }}-${{ matrix.yaak_arch }}-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: |
+            target/release/bundle/appimage/*.AppImage
+            target/release/bundle/appimage/*.AppImage.zsync
           retention-days: 7
           if-no-files-found: warn
 

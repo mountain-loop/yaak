@@ -75,6 +75,25 @@ Rerun the app to apply the migrations.
 
 _Note: For safety, development builds use a separate database location from production builds._
 
+## Linux AppImage Updates
+
+Besides Yaak's own updater, Linux AppImages support AppImage managers and AppImageUpdate
+(`scripts/appimage-update.mjs`):
+
+- The AppImage's desktop entry carries `X-AppImage-Name`, `X-AppImage-Version`,
+  `X-AppImage-Arch`, `X-AppImage-Homepage` and `X-AppImage-UpdateURL`, written for the
+  version and architecture being built (Tauri's `beforeBundleCommand` on Linux).
+- Stable AppImages embed `gh-releases-zsync|mountain-loop|yaak|latest|yaak_*_<arch>.AppImage.zsync`,
+  and each release has `yaak_<version>_amd64.AppImage.zsync` and
+  `yaak_<version>_aarch64.AppImage.zsync` beside the AppImages, made by the release job.
+- Betas embed no update information, so AppImageUpdate can't update them. AppImageUpdate
+  compares checksums, not versions, so a beta following `latest` would be "updated" to an
+  older stable release. AppManager still checks betas by version through
+  `X-AppImage-UpdateURL`.
+
+The **AppImage dry run** in the Release App Artifacts workflow builds both architectures and runs the
+same checks without releasing.
+
 ## Lezer Grammar Generation
 
 ```sh

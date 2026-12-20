@@ -1,3 +1,15 @@
 {
-  "productName": "yaak"
+  "productName": "yaak",
+  "build": {
+    "beforeBundleCommand": "npm --prefix ../.. run client:tauri-before-bundle-linux"
+  },
+  "bundle": {
+    "linux": {
+      "appimage": {
+        "files": {
+          "/usr/share/applications/yaak.desktop": "gen/appimage/yaak.desktop"
+        }
+      }
+    }
+  }
 }
