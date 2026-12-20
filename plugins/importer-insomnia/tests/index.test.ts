@@ -25,6 +25,59 @@ describe("importer-yaak", () => {
     });
   }
 
+  // An Insomnia v4 export of several workspaces lists every environment in one
+  // flat array. Each workspace may only take its own base environment and the
+  // sub-environments below it.
+  test("Keeps v4 environments in the workspace that owns them", () => {
+    const result = convertInsomnia(
+      JSON.stringify({
+        _type: "export",
+        __export_format: 4,
+        resources: [
+          { _id: "wrk_a", _type: "workspace", name: "A", parentId: null },
+          { _id: "wrk_b", _type: "workspace", name: "B", parentId: null },
+          { _id: "env_a", _type: "environment", name: "Base", parentId: "wrk_a", data: { h: "a" } },
+          {
+            _id: "env_a2",
+            _type: "environment",
+            name: "Dev",
+            parentId: "env_a",
+            data: { h: "a2" },
+          },
+          { _id: "env_b", _type: "environment", name: "Base", parentId: "wrk_b", data: { h: "b" } },
+          { _id: "env_x", _type: "environment", name: "Orphan", parentId: "fld_1", data: {} },
+        ],
+      }),
+    );
+
+    const environments = (result?.resources.environments ?? []).map((e) => ({
+      id: e.id,
+      workspaceId: e.workspaceId,
+      parentModel: e.parentModel,
+      name: e.name,
+    }));
+    expect(environments).toEqual([
+      {
+        id: "GENERATE_ID::env_a",
+        workspaceId: "GENERATE_ID::wrk_a",
+        parentModel: "workspace",
+        name: "Base",
+      },
+      {
+        id: "GENERATE_ID::env_a2",
+        workspaceId: "GENERATE_ID::wrk_a",
+        parentModel: "environment",
+        name: "Dev",
+      },
+      {
+        id: "GENERATE_ID::env_b",
+        workspaceId: "GENERATE_ID::wrk_b",
+        parentModel: "workspace",
+        name: "Base",
+      },
+    ]);
+  });
+
   test("Keys resources by their Insomnia _id, unchanged by a rename", () => {
     const collection = (requestName: string) =>
       YAML.stringify({
