@@ -3,6 +3,7 @@ import type { PartialImportResources } from "@yaakapp/api";
 import {
   convertId,
   createSourceKeys,
+  importAuthentication,
   importHeaders,
   importHttpBodyAndHeaders,
   isJSObject,
@@ -184,25 +185,6 @@ function importWebsocketRequest(
     ...importHeaders(r),
     ...importAuthentication(r),
   };
-}
-
-function importAuthentication(obj: any) {
-  let authenticationType: string | null = null;
-  let authentication = {};
-  if (obj.authentication?.type === "bearer") {
-    authenticationType = "bearer";
-    authentication = {
-      token: obj.authentication.token,
-    };
-  } else if (obj.authentication?.type === "basic") {
-    authenticationType = "basic";
-    authentication = {
-      username: obj.authentication.username,
-      password: obj.authentication.password,
-    };
-  }
-
-  return { authenticationType, authentication } as const;
 }
 
 function importFolder(
