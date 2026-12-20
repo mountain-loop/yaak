@@ -135,7 +135,7 @@ export function convertPostman(contents: string): ImportPluginResponse | undefin
         importItem(child, folder.id);
       }
     } else if (typeof v.name === "string" && "request" in v) {
-      const r = toRecord(v.request);
+      const r = toRecord(typeof v.request === "string" ? { url: v.request } : v.request);
       const bodyPatch = importBody(r.body);
       const requestAuth = importAuth(r.auth);
 
@@ -227,8 +227,13 @@ function convertUrl(rawUrl: unknown): Pick<HttpRequest, "url" | "urlParameters">
     }
   }
 
+  // Some exporters only provide the raw URL. Keep structured query settings when present.
+  const raw = !v && typeof url.raw === "string" ? url.raw : "";
+  if (raw) v = raw;
+
   const params: HttpUrlParameter[] = [];
   if ("query" in url && Array.isArray(url.query) && url.query.length > 0) {
+    if (raw) v = v.replace(/^([^?#]*)\?[^#]*/, "$1");
     for (const query of url.query) {
       params.push({
         name: query.key ?? "",
@@ -249,6 +254,7 @@ function convertUrl(rawUrl: unknown): Pick<HttpRequest, "url" | "urlParameters">
   }
 
   if ("hash" in url && typeof url.hash === "string") {
+    if (raw) v = v.split("#")[0] ?? "";
     v += `#${url.hash}`;
   }
 
