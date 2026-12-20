@@ -1126,6 +1126,18 @@ describe("importer-curl", () => {
     });
   });
 
+  test("Treats a quoted -F value that starts with @ as text", () => {
+    const result = convertCurl(
+      `curl -F 'a="@photo.png"' -F 'b="@x.png";type=text/plain' https://yaak.app`,
+    );
+    expect(result?.resources.httpRequests[0]?.body).toEqual({
+      form: [
+        { name: "a", enabled: true, value: "@photo.png" },
+        { name: "b", enabled: true, value: "@x.png", contentType: "text/plain" },
+      ],
+    });
+  });
+
   test("Keeps backslashes of an unquoted -F filename", () => {
     const result = convertCurl(
       String.raw`curl -F 'f=@a.txt;filename=C:\dir\a.txt' -F 'g=@b.txt;filename="x\"y.txt"' https://yaak.app`,

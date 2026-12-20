@@ -478,7 +478,7 @@ function importCommand(parseEntries: string[], workspaceId: string) {
     // ("...==") and any value containing "=" must survive intact.
     const parts = splitOnce(str, "=");
     const name = parts[0] ?? "";
-    const { content, contentType, filename } = parseFormFieldOptions(parts[1] ?? "");
+    const { content, isFile, contentType, filename } = parseFormFieldOptions(parts[1] ?? "");
     const item: {
       name: string;
       value?: string;
@@ -491,8 +491,8 @@ function importCommand(parseEntries: string[], workspaceId: string) {
       enabled: true,
     };
 
-    if (content.indexOf("@") === 0) {
-      item.file = content.slice(1);
+    if (isFile) {
+      item.file = content;
     } else {
       item.value = content;
     }
@@ -673,15 +673,18 @@ const getPairValue = <T extends string | boolean>(
  */
 function parseFormFieldOptions(raw: string): {
   content: string;
+  isFile: boolean;
   contentType?: string;
   filename?: string;
 } {
   let content = raw;
   let rest = "";
+  // Only an unquoted leading "@" makes a file part: `note="@a.png"` is the text "@a.png".
+  const isFile = raw.startsWith("@");
 
   const quoted = raw.match(/^(@?)"((?:[^"\\]|\\.)*)"(;.*)?$/);
   if (quoted) {
-    content = (quoted[1] ?? "") + (quoted[2] ?? "").replace(/\\(.)/g, "$1");
+    content = (quoted[2] ?? "").replace(/\\(.)/g, "$1");
     rest = quoted[3] ?? "";
   } else {
     const index = raw.search(/;\s*(?:type|filename)=/i);
@@ -689,9 +692,15 @@ function parseFormFieldOptions(raw: string): {
       content = raw.slice(0, index);
       rest = raw.slice(index);
     }
+    if (isFile) content = content.slice(1);
   }
 
-  const result: { content: string; contentType?: string; filename?: string } = { content };
+  const result: {
+    content: string;
+    isFile: boolean;
+    contentType?: string;
+    filename?: string;
+  } = { content, isFile };
   for (const option of rest.matchAll(
     /;\s*(type|filename)=("(?:[^"\\]|\\.)*"|(?:[^;]|;(?!\s*(?:type|filename|headers|encoder|format)=))*)/gi,
   )) {
