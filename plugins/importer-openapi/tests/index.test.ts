@@ -857,6 +857,61 @@ describe("importer-openapi", () => {
     ]);
   });
 
+  test("Imports OpenAPI 3 HTTP digest authentication", async () => {
+    const imported = await convertOpenApi(
+      JSON.stringify({
+        openapi: "3.0.4",
+        info: { title: "Digest Auth Test", version: "1.0.0" },
+        servers: [{ url: "https://example.com" }],
+        paths: {
+          "/a": { get: { security: [{ digestAuth: [] }], responses: {} } },
+          "/b": { get: { security: [{ upperDigestAuth: [] }], responses: {} } },
+        },
+        components: {
+          securitySchemes: {
+            digestAuth: { type: "http", scheme: "digest" },
+            upperDigestAuth: { type: "http", scheme: "Digest" },
+          },
+        },
+      }),
+    );
+
+    expect(imported?.resources.httpRequests[0]).toEqual(
+      expect.objectContaining({
+        authenticationType: "digest",
+        authentication: {
+          username: "${[auth_digest_auth_username]}",
+          password: "${[auth_digest_auth_password]}",
+        },
+      }),
+    );
+    expect(imported?.resources.httpRequests[1]).toEqual(
+      expect.objectContaining({
+        authenticationType: "digest",
+        authentication: {
+          username: "${[auth_upper_digest_auth_username]}",
+          password: "${[auth_upper_digest_auth_password]}",
+        },
+      }),
+    );
+    expect(imported?.resources.environments).toEqual([
+      expect.objectContaining({
+        name: "Global Variables",
+        variables: [],
+      }),
+      expect.objectContaining({
+        name: "Server 1",
+        variables: [
+          { name: "baseUrl", value: "https://example.com" },
+          { name: "auth_digest_auth_username", value: "" },
+          { name: "auth_digest_auth_password", value: "" },
+          { name: "auth_upper_digest_auth_username", value: "" },
+          { name: "auth_upper_digest_auth_password", value: "" },
+        ],
+      }),
+    ]);
+  });
+
   test("Respects the order of security alternatives and explicit auth overrides", async () => {
     const imported = await convertOpenApi(
       JSON.stringify({

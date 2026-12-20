@@ -1757,6 +1757,24 @@ function importSecurityRequirement({
           password: templateVariable(password),
         },
       };
+    } else if (type === "http" && schemeIs(scheme, "digest")) {
+      const username = registerAuthenticationVariable(
+        authenticationVariables,
+        schemeName,
+        "username",
+      );
+      const password = registerAuthenticationVariable(
+        authenticationVariables,
+        schemeName,
+        "password",
+      );
+      candidate = {
+        authenticationType: "digest",
+        authentication: {
+          username: templateVariable(username),
+          password: templateVariable(password),
+        },
+      };
     } else if (type === "http" && schemeIs(scheme, "bearer")) {
       const token = registerAuthenticationVariable(authenticationVariables, schemeName, "token");
       candidate = {
