@@ -44,6 +44,15 @@ const POSTMAN_DYNAMIC_VARIABLES: Record<string, string> = {
   $randomInt: "random.range(min='0',max='1000',decimals='0')",
 };
 
+// The Content-Type Postman sends for each language of a raw body
+const RAW_LANGUAGE_CONTENT_TYPES: Record<string, string> = {
+  json: "application/json",
+  text: "text/plain",
+  html: "text/html",
+  xml: "application/xml",
+  javascript: "application/javascript",
+};
+
 type AtLeast<T, K extends keyof T> = Partial<T> & Pick<T, K>;
 
 interface ExportResources {
@@ -550,15 +559,17 @@ function importBody(rawBody: unknown): Pick<HttpRequest, "body" | "bodyType" | "
     };
   }
   if (body.mode === "raw") {
+    const language = body.options?.raw?.language;
+    // hasOwn, so a language like "constructor" doesn't reach Object.prototype
+    const contentType =
+      language && Object.hasOwn(RAW_LANGUAGE_CONTENT_TYPES, language)
+        ? RAW_LANGUAGE_CONTENT_TYPES[language]
+        : undefined;
     return {
-      headers: [
-        {
-          name: "Content-Type",
-          value: body.options?.raw?.language === "json" ? "application/json" : "",
-          enabled: true,
-        },
-      ],
-      bodyType: body.options?.raw?.language === "json" ? "application/json" : "other",
+      // No header when Postman's language has no content type: an empty
+      // Content-Type value would be sent as is.
+      headers: contentType ? [{ name: "Content-Type", value: contentType, enabled: true }] : [],
+      bodyType: language === "json" ? "application/json" : "other",
       body: {
         text: body.raw ?? "",
       },

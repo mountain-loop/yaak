@@ -23,6 +23,51 @@ describe("importer-postman", () => {
     });
   }
 
+  // Postman sends Content-Type text/plain, application/xml and so on for a raw
+  // body. The importer used to add the header with an empty value for those,
+  // which Yaak then sent as an empty Content-Type.
+  test("Does not add an empty Content-Type header for raw bodies", () => {
+    const rawRequest = (name: string, language?: string) => ({
+      name,
+      request: {
+        method: "POST",
+        url: "https://yaak.app/x",
+        body: {
+          mode: "raw",
+          raw: "<a/>",
+          ...(language ? { options: { raw: { language } } } : {}),
+        },
+      },
+    });
+    const result = convertPostman(
+      JSON.stringify({
+        info: {
+          name: "Raw",
+          schema: "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+        },
+        item: [
+          rawRequest("xml", "xml"),
+          rawRequest("text", "text"),
+          rawRequest("html", "html"),
+          rawRequest("javascript", "javascript"),
+          rawRequest("unspecified"),
+        ],
+      }),
+    );
+
+    expect(result?.resources.httpRequests?.map((r) => [r.name, r.bodyType, r.headers])).toEqual([
+      ["xml", "other", [{ name: "Content-Type", value: "application/xml", enabled: true }]],
+      ["text", "other", [{ name: "Content-Type", value: "text/plain", enabled: true }]],
+      ["html", "other", [{ name: "Content-Type", value: "text/html", enabled: true }]],
+      [
+        "javascript",
+        "other",
+        [{ name: "Content-Type", value: "application/javascript", enabled: true }],
+      ],
+      ["unspecified", "other", []],
+    ]);
+  });
+
   test("Imports object descriptions without [object Object]", () => {
     const result = convertPostman(
       JSON.stringify({
