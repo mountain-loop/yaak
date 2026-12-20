@@ -28,7 +28,8 @@ export const plugin: PluginDefinition = {
 export async function convert(request: Partial<GrpcRequest>, allProtoFiles: string[]) {
   const xs = ["grpcurl"];
 
-  if (request.url?.startsWith("http://")) {
+  // Yaak sends gRPC in plaintext unless the URL is https://, including when it has no scheme
+  if (request.url && !request.url.startsWith("https://")) {
     xs.push("-plaintext");
   }
 
