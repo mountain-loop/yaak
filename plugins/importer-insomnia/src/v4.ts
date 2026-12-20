@@ -3,6 +3,7 @@ import type { PartialImportResources } from "@yaakapp/api";
 import {
   convertId,
   createSourceKeys,
+  importHeaders,
   importHttpBodyAndHeaders,
   isJSObject,
   type SourceKeys,
@@ -54,6 +55,12 @@ export function convertInsomniaV4(parsed: any) {
           resources.httpRequests.push(importHttpRequest(child, w._id, keys));
         } else if (child._type === "grpc_request") {
           resources.grpcRequests.push(importGrpcRequest(child, w._id, keys));
+        } else if (child._type === "websocket_request") {
+          // The message is exported as a separate resource, parented to the request
+          const payload = parsed.resources.find(
+            (r: any) => r._type === "websocket_payload" && r.parentId === child._id,
+          );
+          resources.websocketRequests.push(importWebsocketRequest(child, payload, w._id, keys));
         }
       }
     };
@@ -65,6 +72,7 @@ export function convertInsomniaV4(parsed: any) {
   // Filter out any `null` values
   resources.httpRequests = resources.httpRequests.filter(Boolean);
   resources.grpcRequests = resources.grpcRequests.filter(Boolean);
+  resources.websocketRequests = resources.websocketRequests.filter(Boolean);
   resources.environments = resources.environments.filter(Boolean);
   resources.workspaces = resources.workspaces.filter(Boolean);
 
@@ -79,21 +87,6 @@ function importHttpRequest(
   workspaceId: string,
   keys: SourceKeys,
 ): PartialImportResources["httpRequests"][0] {
-  let authenticationType: string | null = null;
-  let authentication = {};
-  if (r.authentication?.type === "bearer") {
-    authenticationType = "bearer";
-    authentication = {
-      token: r.authentication.token,
-    };
-  } else if (r.authentication?.type === "basic") {
-    authenticationType = "basic";
-    authentication = {
-      username: r.authentication.username,
-      password: r.authentication.password,
-    };
-  }
-
   return {
     id: keys.own(r.meta?.id ?? r._id),
     createdAt: r.created ? new Date(r.created).toISOString().replace("Z", "") : undefined,
@@ -111,8 +104,7 @@ function importHttpRequest(
       value: p.value ?? "",
     })),
     ...importHttpBodyAndHeaders(r),
-    authentication,
-    authenticationType,
+    ...importAuthentication(r),
     method: r.method,
   };
 }
@@ -150,6 +142,53 @@ function importGrpcRequest(
   };
 }
 
+function importWebsocketRequest(
+  r: any,
+  payload: any,
+  workspaceId: string,
+  keys: SourceKeys,
+): PartialImportResources["websocketRequests"][0] {
+  return {
+    id: keys.own(r.meta?.id ?? r._id),
+    createdAt: r.created ? new Date(r.created).toISOString().replace("Z", "") : undefined,
+    updatedAt: r.modified ? new Date(r.modified).toISOString().replace("Z", "") : undefined,
+    workspaceId: convertId(workspaceId),
+    folderId: r.parentId === workspaceId ? null : convertId(r.parentId),
+    model: "websocket_request",
+    sortPriority: r.metaSortKey,
+    name: r.name,
+    description: r.description || undefined,
+    url: r.url,
+    urlParameters: (r.parameters ?? []).map((p: any) => ({
+      enabled: !p.disabled,
+      name: p.name ?? "",
+      value: p.value ?? "",
+    })),
+    message: payload?.value ?? "",
+    ...importHeaders(r),
+    ...importAuthentication(r),
+  };
+}
+
+function importAuthentication(obj: any) {
+  let authenticationType: string | null = null;
+  let authentication = {};
+  if (obj.authentication?.type === "bearer") {
+    authenticationType = "bearer";
+    authentication = {
+      token: obj.authentication.token,
+    };
+  } else if (obj.authentication?.type === "basic") {
+    authenticationType = "basic";
+    authentication = {
+      username: obj.authentication.username,
+      password: obj.authentication.password,
+    };
+  }
+
+  return { authenticationType, authentication } as const;
+}
+
 function importFolder(
   f: any,
   workspaceId: string,
@@ -164,6 +203,8 @@ function importFolder(
     description: f.description || undefined,
     model: "folder",
     name: f.name,
+    ...importAuthentication(f),
+    ...importHeaders(f),
   };
 }
 

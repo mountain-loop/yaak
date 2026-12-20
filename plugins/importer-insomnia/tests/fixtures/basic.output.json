@@ -63,6 +63,9 @@
         "folderId": null,
         "id": "GENERATE_ID::fld_859d1df78261463480b6a3a1419517e3",
         "model": "folder",
+        "authentication": {},
+        "authenticationType": null,
+        "headers": [],
         "name": "Top Level",
         "workspaceId": "GENERATE_ID::wrk_d4d92f7c0ee947b89159243506687019"
       }
