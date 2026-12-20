@@ -1021,6 +1021,18 @@ describe("importer-curl", () => {
     ]);
   });
 
+  test("Imports --form-string values as literal text", () => {
+    expect(
+      convertCurl("curl --form-string 'handle=@yaak' --form-string 'xml=<a>1</a>' https://yaak.app")
+        ?.resources.httpRequests[0]?.body,
+    ).toEqual({
+      form: [
+        { name: "handle", value: "@yaak", enabled: true },
+        { name: "xml", value: "<a>1</a>", enabled: true },
+      ],
+    });
+  });
+
   test("Emits no source keys", () => {
     expect(convertCurl("curl https://yaak.app")).not.toHaveProperty("sourceKeys");
   });

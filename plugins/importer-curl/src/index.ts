@@ -30,6 +30,7 @@ const SUPPORTED_FLAGS = [
   ["data-urlencode"],
   ["digest"], // Apply auth as digest
   ["form", "F"], // Add multipart data
+  ["form-string"], // Add multipart text, taken literally
   ["get", "G"], // Put the post data in the URL
   ["header", "H"],
   ["request", "X"], // Request method
@@ -501,6 +502,10 @@ function importCommand(parseEntries: string[], workspaceId: string) {
 
     return item;
   });
+  for (const str of (flagsByName["form-string"] as string[] | undefined) || []) {
+    const [name, value] = splitOnce(str, "=");
+    formDataParams.push({ name: name ?? "", value: value ?? "", enabled: true });
+  }
 
   // Body
   let body = {};
