@@ -48,6 +48,118 @@ export function importHttpBodyAndHeaders(obj: any) {
   return { body, bodyType, headers };
 }
 
+export function importAuthentication(obj: any): {
+  authenticationType: string | null;
+  authentication: Record<string, unknown>;
+} {
+  const auth = obj.authentication ?? {};
+  const result = convertAuthentication(auth);
+  if (result == null) {
+    return { authenticationType: null, authentication: {} };
+  }
+  if (auth.disabled === true) {
+    result.authentication.disabled = true;
+  }
+  return result;
+}
+
+function convertAuthentication(auth: any) {
+  const pick = (...names: string[]) =>
+    Object.fromEntries(names.filter((n) => auth[n] != null).map((n) => [n, auth[n]]));
+  const to = (authenticationType: string, authentication: Record<string, unknown>) => ({
+    authenticationType,
+    authentication,
+  });
+
+  switch (auth.type) {
+    case "none":
+      return to("none", {});
+    case "basic":
+      return to("basic", pick("username", "password"));
+    case "bearer":
+      return to("bearer", pick("token"));
+    case "digest":
+      return to("digest", pick("username", "password"));
+    case "ntlm":
+      return to("windows", pick("username", "password"));
+    case "iam":
+      return to(
+        "awsv4",
+        pick("accessKeyId", "secretAccessKey", "sessionToken", "region", "service"),
+      );
+    case "apikey": {
+      // Yaak has no cookie location, so send it the way Insomnia does: as a Cookie header
+      if (auth.addTo === "cookie") {
+        return to("apikey", {
+          location: "header",
+          key: "Cookie",
+          value: `${auth.key ?? ""}=${auth.value ?? ""}`,
+        });
+      }
+      const location = auth.addTo === "queryParams" ? "query" : "header";
+      return to("apikey", { location, ...pick("key", "value") });
+    }
+    case "oauth1":
+      return to(
+        "oauth1",
+        pick(
+          "signatureMethod",
+          "consumerKey",
+          "consumerSecret",
+          "tokenKey",
+          "tokenSecret",
+          "privateKey",
+          "callback",
+          "verifier",
+          "timestamp",
+          "nonce",
+          "version",
+          "realm",
+        ),
+      );
+    case "oauth2":
+      return convertOAuth2(auth, pick);
+    default:
+      return null;
+  }
+}
+
+function convertOAuth2(auth: any, pick: (...names: string[]) => Record<string, unknown>) {
+  const grantType = auth.grantType || "authorization_code";
+  const redirectUri = auth.redirectUrl ? { redirectUri: auth.redirectUrl } : {};
+  let grant: Record<string, unknown>;
+  if (grantType === "authorization_code") {
+    grant = {
+      ...pick("authorizationUrl", "accessTokenUrl", "clientSecret", "state"),
+      ...redirectUri,
+      ...(auth.usePkce ? { usePkce: true, pkceChallengeMethod: auth.pkceMethod || "S256" } : {}),
+    };
+  } else if (grantType === "implicit") {
+    grant = {
+      ...pick("authorizationUrl", "state", "responseType"),
+      ...redirectUri,
+      ...(auth.responseType === "id_token" ? { tokenName: "id_token" } : {}),
+    };
+  } else if (grantType === "password") {
+    grant = pick("accessTokenUrl", "clientSecret", "username", "password");
+  } else if (grantType === "client_credentials") {
+    grant = pick("accessTokenUrl", "clientSecret");
+  } else {
+    return null;
+  }
+
+  return {
+    authenticationType: "oauth2",
+    authentication: {
+      grantType,
+      ...pick("clientId", "scope", "audience"),
+      ...grant,
+      credentials: auth.credentialsInBody ? "body" : "basic",
+      headerPrefix: auth.tokenPrefix === "NO_PREFIX" ? "" : auth.tokenPrefix || "Bearer",
+    } as Record<string, unknown>,
+  };
+}
+
 export function importHeaders(obj: any) {
   const headers = (obj.headers ?? [])
     .map((header: any) => ({

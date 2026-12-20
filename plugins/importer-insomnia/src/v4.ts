@@ -3,6 +3,7 @@ import type { PartialImportResources } from "@yaakapp/api";
 import {
   convertId,
   createSourceKeys,
+  importAuthentication,
   importHttpBodyAndHeaders,
   isJSObject,
   type SourceKeys,
@@ -79,21 +80,6 @@ function importHttpRequest(
   workspaceId: string,
   keys: SourceKeys,
 ): PartialImportResources["httpRequests"][0] {
-  let authenticationType: string | null = null;
-  let authentication = {};
-  if (r.authentication?.type === "bearer") {
-    authenticationType = "bearer";
-    authentication = {
-      token: r.authentication.token,
-    };
-  } else if (r.authentication?.type === "basic") {
-    authenticationType = "basic";
-    authentication = {
-      username: r.authentication.username,
-      password: r.authentication.password,
-    };
-  }
-
   return {
     id: keys.own(r.meta?.id ?? r._id),
     createdAt: r.created ? new Date(r.created).toISOString().replace("Z", "") : undefined,
@@ -111,8 +97,7 @@ function importHttpRequest(
       value: p.value ?? "",
     })),
     ...importHttpBodyAndHeaders(r),
-    authentication,
-    authenticationType,
+    ...importAuthentication(r),
     method: r.method,
   };
 }
