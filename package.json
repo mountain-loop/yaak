@@ -120,7 +120,7 @@
   },
   "dependencies": {
     "@codemirror/lang-go": "^6.0.1",
-    "@codemirror/lang-java": "^6.0.2",
+    "@codemirror/lang-java": "^6.0.3",
     "@codemirror/lang-php": "^6.0.2",
     "@codemirror/lang-python": "^6.2.1",
     "@codemirror/legacy-modes": "^6.5.5"
