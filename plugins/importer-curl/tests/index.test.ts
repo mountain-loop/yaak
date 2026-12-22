@@ -374,11 +374,13 @@ describe("importer-curl", () => {
 
   test("Keeps the url-encoded Content-Type header the command already sets", () => {
     // Chrome DevTools writes the header in lower case, and some clients add a charset
-    for (const header of [
-      "content-type: application/x-www-form-urlencoded",
-      "Content-Type: application/x-www-form-urlencoded; charset=UTF-8",
-    ]) {
-      expect(convertCurl(`curl -H '${header}' --data-raw 'a=1&b=2' https://yaak.app`)).toEqual({
+    for (const [name, value] of [
+      ["content-type", "application/x-www-form-urlencoded"],
+      ["Content-Type", "application/x-www-form-urlencoded; charset=UTF-8"],
+    ] as const) {
+      expect(
+        convertCurl(`curl -H '${name}: ${value}' --data-raw 'a=1&b=2' https://yaak.app`),
+      ).toEqual({
         resources: {
           workspaces: [baseWorkspace()],
           httpRequests: [
@@ -388,8 +390,8 @@ describe("importer-curl", () => {
               bodyType: "application/x-www-form-urlencoded",
               headers: [
                 {
-                  name: header.split(": ")[0],
-                  value: header.split(": ")[1],
+                  name,
+                  value,
                   enabled: true,
                 },
               ],
@@ -754,6 +756,39 @@ describe("importer-curl", () => {
     });
   });
 
+  test.each([
+    {
+      type: "application/json",
+      flags: `--data-raw '{"url":"https://example.com/?page=1&cursor=&size=20"}'`,
+      text: '{"url":"https://example.com/?page=1&cursor=&size=20"}',
+    },
+    {
+      type: "text/plain",
+      flags: "--data-raw first -d second --data-urlencode 'q=a&b c+!~'",
+      text: "first&second&q=a%26b+c%2B%21~",
+    },
+    {
+      type: "text/plain",
+      flags: "--data-raw '' -d first --data-ascii '' --data-binary last",
+      text: "first&&last",
+    },
+  ] as const)("Preserves the $type body from $flags", ({ type, flags, text }) => {
+    expect(convertCurl(`curl https://yaak.app -H 'Content-Type: ${type}' ${flags}`)).toEqual({
+      resources: {
+        workspaces: [baseWorkspace()],
+        httpRequests: [
+          baseRequest({
+            url: "https://yaak.app",
+            method: "POST",
+            headers: [{ name: "Content-Type", value: type, enabled: true }],
+            bodyType: type,
+            body: { text },
+          }),
+        ],
+      },
+    });
+  });
+
   test("Imports GraphQL JSON data as a GraphQL request", () => {
     expect(
       convertCurl(
@@ -1003,11 +1038,29 @@ describe("importer-curl", () => {
       },
     });
   });
+
+  test("Keeps the file reference in --data-urlencode", () => {
+    const imported = convertCurl("curl https://yaak.app --data-urlencode @payload.txt");
+    expect(imported?.resources.httpRequests[0]?.body?.form).toEqual([
+      { name: "@payload.txt", value: "", filePath: "payload.txt", enabled: true },
+    ]);
+  });
+
+  test("Keeps form order and distinguishes spaces from literal plus signs", () => {
+    const imported = convertCurl(
+      "curl https://yaak.app --data-urlencode 'q=C++ guide' -d 'q=next+result'",
+    );
+    expect(imported?.resources.httpRequests[0]?.body?.form).toEqual([
+      { name: "q", value: "C++ guide", enabled: true },
+      { name: "q", value: "next result", enabled: true },
+    ]);
+  });
+
   test("Keeps an = inside a --url-query value", () => {
     const imported = convertCurl(
       'curl --url-query "filter=type=book" --url-query "t=eyJhIjoxfQ==" https://yaak.app',
     );
-    expect(imported.resources.httpRequests?.[0]?.urlParameters).toEqual([
+    expect(imported?.resources.httpRequests?.[0]?.urlParameters).toEqual([
       { enabled: true, name: "filter", value: "type=book" },
       { enabled: true, name: "t", value: "eyJhIjoxfQ==" },
     ]);
@@ -1015,10 +1068,24 @@ describe("importer-curl", () => {
 
   test("Keeps an = inside a form value", () => {
     const imported = convertCurl('curl -F "t=eyJhIjoxfQ==" -F "q=a=b" https://yaak.app');
-    expect(imported.resources.httpRequests?.[0]?.body?.form).toEqual([
+    expect(imported?.resources.httpRequests?.[0]?.body?.form).toEqual([
       { enabled: true, name: "t", value: "eyJhIjoxfQ==" },
       { enabled: true, name: "q", value: "a=b" },
     ]);
+  });
+
+  // curl sends the query string verbatim and does not require valid
+  // percent-encoding, so a stray `%` is an ordinary value. It used to throw
+  // URIError and fail the whole import.
+  test("Keeps a stray percent sign in the URL query string", () => {
+    const result = convertCurl("curl 'https://yaak.app/?discount=50%&name=a%20b'");
+    expect(result?.resources.httpRequests[0]).toMatchObject({
+      url: "https://yaak.app/",
+      urlParameters: [
+        { name: "discount", value: "50%", enabled: true },
+        { name: "name", value: "a b", enabled: true },
+      ],
+    });
   });
 
   test("Emits no source keys", () => {

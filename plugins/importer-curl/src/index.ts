@@ -23,11 +23,6 @@ interface ExportResources {
 const DATA_FLAGS = ["d", "data", "data-raw", "data-urlencode", "data-binary", "data-ascii"];
 const SUPPORTED_FLAGS = [
   ["cookie", "b"],
-  ["d", "data"], // Add url encoded data
-  ["data-ascii"],
-  ["data-binary"],
-  ["data-raw"],
-  ["data-urlencode"],
   ["digest"], // Apply auth as digest
   ["form", "F"], // Add multipart data
   ["get", "G"], // Put the post data in the URL
@@ -297,6 +292,7 @@ function importCommand(parseEntries: string[], workspaceId: string) {
   // ~~~~~~~~~~~~~~~~~~~~~ //
   const flagsByName: FlagsByName = {};
   const singletons: string[] = [];
+  let rawBody: string | null = null;
 
   // Start at 1 so we can skip the ^curl part
   for (let i = 1; i < parseEntries.length; i++) {
@@ -335,6 +331,13 @@ function importCommand(parseEntries: string[], workspaceId: string) {
         value = true;
       }
 
+      // curl joins data arguments in command order, even when the flags differ.
+      if (DATA_FLAGS.includes(name) && typeof value === "string") {
+        const part = name === "data-urlencode" ? encodeCurlData(value) : value;
+        rawBody = rawBody ? `${rawBody}&${part}` : part;
+        continue;
+      }
+
       flagsByName[name] = flagsByName[name] || [];
       flagsByName[name]?.push(value);
     } else if (parseEntry) {
@@ -352,8 +355,8 @@ function importCommand(parseEntries: string[], workspaceId: string) {
     search?.split("&").map((p) => {
       const v = splitOnce(p, "=");
       return {
-        name: decodeURIComponent(v[0] ?? ""),
-        value: decodeURIComponent(v[1] ?? ""),
+        name: decodePercentEncoding(v[0]),
+        value: decodePercentEncoding(v[1]),
         enabled: true,
       };
     }) ?? [];
@@ -452,31 +455,19 @@ function importCommand(parseEntries: string[], workspaceId: string) {
   const contentTypeHeader = filteredHeaders.find(
     (header) => header.name.toLowerCase() === "content-type",
   );
-  const mimeType = contentTypeHeader ? contentTypeHeader.value.split(";")[0]?.trim() : null;
+  const mimeType = contentTypeHeader?.value.split(";")[0]?.trim() ?? null;
 
   // Extract boundary from Content-Type header for multipart parsing
   const boundaryMatch = contentTypeHeader?.value.match(/boundary=([^\s;]+)/i);
   const boundary = boundaryMatch?.[1];
 
-  // Get raw data from --data-raw flags (before splitting by &)
-  const rawDataValues = [
-    ...((flagsByName["data-raw"] as string[] | undefined) || []),
-    ...((flagsByName.d as string[] | undefined) || []),
-    ...((flagsByName.data as string[] | undefined) || []),
-    ...((flagsByName["data-binary"] as string[] | undefined) || []),
-    ...((flagsByName["data-ascii"] as string[] | undefined) || []),
-  ];
-
   // Check if this is multipart form data in --data-raw (Chrome DevTools format)
   let multipartFormDataFromRaw:
     | { name: string; value?: string; file?: string; enabled: boolean }[]
     | null = null;
-  if (mimeType === "multipart/form-data" && boundary && rawDataValues.length > 0) {
-    const rawBody = rawDataValues.join("");
+  if (mimeType === "multipart/form-data" && boundary && rawBody) {
     multipartFormDataFromRaw = parseMultipartFormData(rawBody, boundary);
   }
-
-  const dataParameters = pairsToDataParameters(flagsByName);
 
   // Body (Multipart Form Data from -F flags)
   const formDataParams = [
@@ -506,7 +497,7 @@ function importCommand(parseEntries: string[], workspaceId: string) {
   let body = {};
   let bodyType: string | null = null;
   const bodyAsGET = getPairValue(flagsByName, false, ["G", "get"]);
-  const hasDataBody = dataParameters.length > 0 && !bodyAsGET;
+  const hasDataBody = rawBody != null && !bodyAsGET;
   const hasFormBody = multipartFormDataFromRaw != null || formDataParams.length > 0;
 
   if (multipartFormDataFromRaw) {
@@ -515,30 +506,14 @@ function importCommand(parseEntries: string[], workspaceId: string) {
     body = {
       form: multipartFormDataFromRaw,
     };
-  } else if (dataParameters.length > 0 && bodyAsGET) {
-    // `-G` moves the data into the query string, and Yaak encodes url
-    // parameters on send exactly as it encodes the form body below, so this
-    // needs the same decode -- otherwise a `--data-urlencode` value arrives
-    // here already encoded and goes out encoded twice.
-    urlParameters.push(
-      ...dataParameters.map((parameter) => ({
-        ...parameter,
-        name: decodePercentEncoding(parameter.name),
-        value: decodePercentEncoding(parameter.value),
-      })),
-    );
+  } else if (rawBody != null && bodyAsGET) {
+    urlParameters.push(...parseFormData(rawBody));
   } else if (
-    dataParameters.length > 0 &&
+    rawBody != null &&
     (mimeType == null || mimeType === "application/x-www-form-urlencoded")
   ) {
     bodyType = mimeType ?? "application/x-www-form-urlencoded";
-    body = {
-      form: dataParameters.map((parameter) => ({
-        ...parameter,
-        name: decodePercentEncoding(parameter.name),
-        value: decodePercentEncoding(parameter.value),
-      })),
-    };
+    body = { form: parseFormData(rawBody) };
     // A command that already sets the header (DevTools always does) keeps its own value
     if (mimeType == null) {
       filteredHeaders.push({
@@ -547,10 +522,8 @@ function importCommand(parseEntries: string[], workspaceId: string) {
         enabled: true,
       });
     }
-  } else if (dataParameters.length > 0) {
-    const text = dataParameters
-      .map(({ name, value }) => (name && value ? `${name}=${value}` : name || value))
-      .join("&");
+  } else if (rawBody != null) {
+    const text = rawBody;
     const graphqlBody = parseGraphQLJsonBody({ mimeType, text, url });
 
     if (graphqlBody != null) {
@@ -608,16 +581,18 @@ function importCommand(parseEntries: string[], workspaceId: string) {
   return request;
 }
 
-interface DataParameter {
-  name: string;
-  value: string;
-  contentType?: string;
-  filePath?: string;
-  enabled?: boolean;
+// curl expects an already encoded name and encodes the content, including any "&" or "=".
+function encodeCurlData(value: string): string {
+  if (value.startsWith("@")) return value;
+  const [name, content] = splitOnce(value, "=");
+  const encoded = encodeURIComponent(content ?? value)
+    .replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+    .replaceAll("%20", "+");
+  return name && content != null ? `${name}=${encoded}` : encoded;
 }
 
 /**
- * Decode a percent-encoded form value, keeping it as-is when it is not one.
+ * Decode a percent-encoded form or query value, keeping it as-is when it is not one.
  *
  * Yaak's form editor holds decoded values and re-encodes them on send, so a
  * `-d` value has to be decoded on the way in. But curl sends that value
@@ -626,7 +601,7 @@ interface DataParameter {
  * which failed the whole import rather than that one parameter.
  */
 function decodePercentEncoding(value: string | undefined): string {
-  const text = value || "";
+  const text = (value ?? "").replaceAll("+", " ");
   try {
     return decodeURIComponent(text);
   } catch {
@@ -644,45 +619,24 @@ function decodePercentEncoding(value: string | undefined): string {
     });
   }
 }
-function pairsToDataParameters(keyedPairs: FlagsByName): DataParameter[] {
-  const dataParameters: DataParameter[] = [];
 
-  for (const flagName of DATA_FLAGS) {
-    const pairs = keyedPairs[flagName];
-
-    if (!pairs || pairs.length === 0) {
-      continue;
+function parseFormData(body: string) {
+  return body.split("&").map((param) => {
+    const [name, value] = splitOnce(param, "=");
+    if (param.startsWith("@")) {
+      return {
+        name: decodePercentEncoding(name),
+        value: "",
+        filePath: param.slice(1),
+        enabled: true,
+      };
     }
-
-    for (const p of pairs) {
-      if (typeof p !== "string") continue;
-      // `-d` content really is `&`-separated, so splitting it is right. But
-      // `--data-urlencode` encodes its whole argument — an `&` inside it is
-      // data curl percent-encodes, not a separator, so splitting there turned
-      // one parameter into several and changed what the request sends.
-      const params = flagName === "data-urlencode" ? [p] : p.split("&");
-      for (const param of params) {
-        const [name, value] = splitOnce(param, "=");
-        if (param.startsWith("@")) {
-          // Yaak doesn't support files in url-encoded data, so
-          dataParameters.push({
-            name: name ?? "",
-            value: "",
-            filePath: param.slice(1),
-            enabled: true,
-          });
-        } else {
-          dataParameters.push({
-            name: name ?? "",
-            value: flagName === "data-urlencode" ? encodeURIComponent(value ?? "") : (value ?? ""),
-            enabled: true,
-          });
-        }
-      }
-    }
-  }
-
-  return dataParameters;
+    return {
+      name: decodePercentEncoding(name),
+      value: decodePercentEncoding(value),
+      enabled: true,
+    };
+  });
 }
 
 const getPairValue = <T extends string | boolean>(
