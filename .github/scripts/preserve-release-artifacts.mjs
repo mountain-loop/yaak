@@ -14,7 +14,7 @@ const env = process.env;
 const bundle = join("target", env.RELEASE_TARGET || "", "release", "bundle");
 const destination = join(env.RUNNER_TEMP, "yaak-release-artifacts");
 const extensions =
-  /\.(dmg|deb|rpm|AppImage|exe|msi|app\.tar\.gz|AppImage\.tar\.gz|nsis\.zip|msi\.zip)(\.sig)?$/;
+  /\.(dmg|deb|rpm|AppImage|exe|msi|app\.tar\.gz|AppImage\.tar\.gz|nsis\.zip|msi\.zip)(\.sig)?$|\.AppImage\.zsync$/;
 const files = [];
 
 function snapshot(directory) {

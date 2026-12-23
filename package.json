@@ -112,6 +112,7 @@
     "tauri": "tauri",
     "client:tauri-before-build": "npm run bootstrap",
     "client:tauri-before-dev": "node scripts/run-workspaces-dev.mjs apps/yaak-client",
+    "client:tauri-before-bundle-linux": "node scripts/appimage-update.mjs desktop-entry",
     "proxy:tauri-before-build": "npm run bootstrap",
     "proxy:tauri-before-bundle": "run-s bootstrap proxy:vendor-helper proxy:sign-vendored",
     "proxy:sign-vendored": "node scripts/sign-proxy-vendored.cjs",
