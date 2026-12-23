@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +16,7 @@ import {
   CLIENT_DIR,
   DESKTOP_ENTRY_OUTPUT,
   desktopTemplateValues,
+  extractDesktopEntry,
   FILE_PREFIX,
   findAppImage,
   isPrerelease,
@@ -228,6 +229,60 @@ X-AppImage-UpdateURL=https://github.com/mountain-loop/yaak
     const source =
       linux.bundle.linux.appimage.files[`/usr/share/applications/${FILE_PREFIX}.desktop`];
     expect(path.resolve(CLIENT_DIR, source)).toBe(DESKTOP_ENTRY_OUTPUT);
+  });
+});
+
+// A stand-in for an AppImage's runtime: `--appimage-extract <path>` writes only the entries that
+// path names into ./squashfs-root, as the real runtime's pattern never crosses a `/`. `layout`
+// picks what the AppImage holds at its root.
+function fakeAppImage(dir, layout) {
+  const file = path.join(dir, "fake.AppImage");
+  writeFileSync(
+    file,
+    `#!/bin/sh
+[ "$1" = --appimage-extract ] || exit 2
+mkdir -p squashfs-root/usr/share/applications
+case "$2" in
+  yaak.desktop)
+    case "${layout}" in
+      symlink|dangling) ln -sf usr/share/applications/yaak.desktop squashfs-root/yaak.desktop ;;
+      other) printf 'other\\n' > squashfs-root/yaak.desktop ;;
+    esac ;;
+  usr/share/applications/yaak.desktop)
+    [ "${layout}" = dangling ] || cp "${path.join(dir, "entry.desktop")}" squashfs-root/usr/share/applications/yaak.desktop ;;
+  '*.desktop')
+    [ "${layout}" = symlink ] && ln -sf usr/share/applications/yaak.desktop squashfs-root/yaak.desktop ;;
+esac
+exit 0
+`,
+  );
+  chmodSync(file, 0o755);
+  return file;
+}
+
+describe.skipIf(process.platform === "win32")("extracting the AppImage's desktop entry", () => {
+  const entry = `${RELEASED_DEB_ENTRY}X-AppImage-Version=2026.10.0\n`;
+  function extract(layout) {
+    const dir = mkdtempSync(path.join(tmpdir(), "yaak-fake-appimage-"));
+    try {
+      writeFileSync(path.join(dir, "entry.desktop"), entry);
+      return extractDesktopEntry(fakeAppImage(dir, layout));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("reads the root entry through its symlink into usr/share/applications", () => {
+    expect(extract("symlink")).toBe(entry);
+  });
+
+  test("an AppImage with no root entry, or one pointing nowhere, is refused", () => {
+    expect(() => extract("none")).toThrow("has no root yaak.desktop");
+    expect(() => extract("dangling")).toThrow("has no usr/share/applications/yaak.desktop");
+  });
+
+  test("a root entry that differs from usr/share/applications's is refused", () => {
+    expect(() => extract("other")).toThrow("differs from its usr/share/applications/yaak.desktop");
   });
 });
 

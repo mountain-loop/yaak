@@ -34,11 +34,13 @@ import {
   closeSync,
   createReadStream,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   readSync,
   rmSync,
   statSync,
@@ -424,14 +426,39 @@ function run(command, args, options = {}) {
   return result.stdout;
 }
 
-/** The AppImage's own desktop entry (the root one AppImage tools read), extracted by its runtime */
-function extractDesktopEntry(appImage) {
+/**
+ * The AppImage's own desktop entry (the root one AppImage tools read), extracted by its runtime.
+ * The root entry is a symlink to usr/share/applications/, and the runtime's pattern never
+ * crosses a `/`, so each path is extracted by name into the same squashfs-root.
+ */
+export function extractDesktopEntry(appImage) {
   const dir = mkdtempSync(path.join(tmpdir(), "yaak-appimage-"));
+  const rootEntry = `${FILE_PREFIX}.desktop`;
+  const appsEntry = `usr/share/applications/${FILE_PREFIX}.desktop`;
   try {
-    run(path.resolve(appImage), ["--appimage-extract", "*.desktop"], { cwd: dir });
-    const entry = path.join(dir, "squashfs-root", `${FILE_PREFIX}.desktop`);
-    if (!existsSync(entry)) throw new Error(`The AppImage has no root ${FILE_PREFIX}.desktop`);
-    return readFileSync(entry, "utf8");
+    for (const entry of [rootEntry, appsEntry]) {
+      run(path.resolve(appImage), ["--appimage-extract", entry], { cwd: dir });
+    }
+    const extracted = path.join(dir, "squashfs-root");
+    const root = path.join(extracted, rootEntry);
+    const apps = path.join(extracted, appsEntry);
+    if (!existsSync(apps)) throw new Error(`The AppImage has no ${appsEntry}`);
+    let rootStat;
+    try {
+      rootStat = lstatSync(root);
+    } catch {
+      throw new Error(`The AppImage has no root ${rootEntry}`);
+    }
+    if (rootStat.isSymbolicLink() && !existsSync(root)) {
+      throw new Error(
+        `The AppImage's root ${rootEntry} points to ${readlinkSync(root)}, which it lacks`,
+      );
+    }
+    const text = readFileSync(root, "utf8");
+    if (text !== readFileSync(apps, "utf8")) {
+      throw new Error(`The AppImage's root ${rootEntry} differs from its ${appsEntry}`);
+    }
+    return text;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

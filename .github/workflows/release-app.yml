@@ -226,9 +226,11 @@ jobs:
       # Checks the final, signed AppImage tauri-action uploaded against the tag, its runtime's
       # architecture and update information, and the .deb's desktop entry, then makes its
       # .zsync from those bytes, rebuilds the AppImage from it offline, uploads it beside the
-      # AppImage and checks the release holds both as built here. zsync is installed only now, so
-      # appimagetool never makes a .zsync of its own during the build. The .zsync stays out of
-      # latest.json, which tauri-action writes from its own artifacts.
+      # AppImage and checks the release holds both as built here. The runner image already has
+      # zsync (the install below is a no-op there), so appimagetool may also make a .zsync during
+      # the build; this step deletes and remakes the one beside the AppImage, and only that one is
+      # uploaded. The .zsync stays out of latest.json, which tauri-action writes from its own
+      # artifacts.
       - name: Make and upload the AppImage zsync (Linux only)
         if: matrix.os == 'ubuntu'
         env:
