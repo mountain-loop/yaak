@@ -34,13 +34,11 @@ import {
   closeSync,
   createReadStream,
   existsSync,
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
-  readlinkSync,
   readSync,
   rmSync,
   statSync,
@@ -54,13 +52,10 @@ import { parseArgs } from "node:util";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const CLIENT_DIR = path.join(ROOT, "crates-tauri/yaak-app-client");
 
-export const OWNER = "mountain-loop";
-export const REPOSITORY = "yaak";
+const OWNER = "mountain-loop";
+const REPOSITORY = "yaak";
 /** Linux bundles are named after the Linux productName (tauri.linux.conf.json) */
 export const FILE_PREFIX = "yaak";
-export const DISPLAY_NAME = "Yaak";
-export const HOMEPAGE = "https://yaak.app";
-export const UPDATE_URL = `https://github.com/${OWNER}/${REPOSITORY}`;
 /** Where desktop-entry writes, and where tauri.linux.conf.json's appimage.files reads */
 export const DESKTOP_ENTRY_OUTPUT = path.join(CLIENT_DIR, "gen/appimage/yaak.desktop");
 
@@ -68,30 +63,15 @@ export const DESKTOP_ENTRY_OUTPUT = path.join(CLIENT_DIR, "gen/appimage/yaak.des
  * Architectures Yaak ships AppImages for: the bundler's filename suffix, the AppImage
  * convention for X-AppImage-Arch, and the ELF e_machine of the AppImage's runtime.
  */
-export const ARCHES = {
+const ARCHES = {
   x86_64: { appImage: "amd64", desktop: "x86_64", elfMachine: 62 },
   aarch64: { appImage: "aarch64", desktop: "aarch64", elfMachine: 183 },
 };
 
-const ARCH_ALIASES = {
-  x86_64: "x86_64",
-  amd64: "x86_64",
-  x64: "x86_64",
-  aarch64: "aarch64",
-  arm64: "aarch64",
-};
-
-/** The ARCHES entry for a Rust, Debian, Node or uname architecture name */
+/** An architecture as Tauri's TAURI_ENV_ARCH and a Linux runner's `uname -m` name it */
 export function resolveArch(name) {
-  const key = ARCH_ALIASES[String(name ?? "").trim()];
-  if (key == null) throw new Error(`Unsupported AppImage architecture "${name}"`);
-  return { name: key, ...ARCHES[key] };
-}
-
-export function archForElfMachine(elfMachine) {
-  const entry = Object.entries(ARCHES).find(([, arch]) => arch.elfMachine === elfMachine);
-  if (entry == null) throw new Error(`Unsupported AppImage ELF machine ${elfMachine}`);
-  return resolveArch(entry[0]);
+  if (!Object.hasOwn(ARCHES, name)) throw new Error(`Unsupported AppImage architecture "${name}"`);
+  return { name, ...ARCHES[name] };
 }
 
 const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?$/;
@@ -134,11 +114,11 @@ export function updateInformation(version, arch) {
 
 export function appImageDesktopKeys(version, arch) {
   return [
-    ["X-AppImage-Name", DISPLAY_NAME],
+    ["X-AppImage-Name", "Yaak"],
     ["X-AppImage-Version", parseVersion(version)],
     ["X-AppImage-Arch", resolveArch(arch).desktop],
-    ["X-AppImage-Homepage", HOMEPAGE],
-    ["X-AppImage-UpdateURL", UPDATE_URL],
+    ["X-AppImage-Homepage", "https://yaak.app"],
+    ["X-AppImage-UpdateURL", `https://github.com/${OWNER}/${REPOSITORY}`],
   ];
 }
 
@@ -159,11 +139,11 @@ const FREEDESKTOP_CATEGORIES = { DeveloperTool: "Development;" };
  * The values Tauri renders the Linux desktop template with in a release build. The release
  * job compares the result with the .deb's entry, so a config change can't drift unnoticed.
  */
-export function desktopTemplateValues(clientDir = CLIENT_DIR) {
-  const readJson = (name) => JSON.parse(readFileSync(path.join(clientDir, name), "utf8"));
+export function desktopTemplateValues() {
+  const readJson = (name) => JSON.parse(readFileSync(path.join(CLIENT_DIR, name), "utf8"));
   const linux = readJson("tauri.linux.conf.json");
   const release = readJson("tauri.release.conf.json");
-  const cargo = readFileSync(path.join(clientDir, "Cargo.toml"), "utf8");
+  const cargo = readFileSync(path.join(CLIENT_DIR, "Cargo.toml"), "utf8");
   const binary = /^\[package\][^[]*?^name\s*=\s*"([^"]+)"/m.exec(cargo)?.[1];
   const categories = FREEDESKTOP_CATEGORIES[release.bundle?.category];
   if (binary == null) throw new Error("No package name in Cargo.toml");
@@ -207,7 +187,7 @@ export function parseDesktopEntry(text) {
 
 /**
  * Problems with the AppImage's desktop entry: each X-AppImage key once with its value, and
- * otherwise the .deb's entry exactly, when one is given.
+ * otherwise the .deb's entry exactly.
  */
 export function checkDesktopEntry(text, { version, arch, debText }) {
   const errors = [];
@@ -220,12 +200,11 @@ export function checkDesktopEntry(text, { version, arch, debText }) {
       );
     }
   }
-  if (debText != null) {
-    const format = (list) => list.map(([k, v]) => `${k}=${v}`).join("\n");
-    const own = format(entries.filter(([key]) => !key.startsWith("X-AppImage-")));
-    const deb = format(parseDesktopEntry(debText));
-    if (own !== deb)
-      errors.push(`Desktop entry differs from the .deb's:\n--- AppImage\n${own}\n--- deb\n${deb}`);
+  const format = (list) => list.map(([k, v]) => `${k}=${v}`).join("\n");
+  const own = format(entries.filter(([key]) => !key.startsWith("X-AppImage-")));
+  const deb = format(parseDesktopEntry(debText));
+  if (own !== deb) {
+    errors.push(`Desktop entry differs from the .deb's:\n--- AppImage\n${own}\n--- deb\n${deb}`);
   }
   return errors;
 }
@@ -277,11 +256,7 @@ export function readUpdateInformation(elf) {
   return bytes.toString("utf8", 0, end < 0 ? bytes.length : end).trim();
 }
 
-export function bufferReader(buffer) {
-  return (offset, length) => buffer.subarray(offset, offset + length);
-}
-
-export function withFileReader(file, fn) {
+function withFileReader(file, fn) {
   const fd = openSync(file, "r");
   try {
     return fn((offset, length) => {
@@ -393,7 +368,7 @@ export function checkReleaseAssets(assets, expected) {
   return errors;
 }
 
-export async function fileHashes(file) {
+async function fileHashes(file) {
   const sha1 = createHash("sha1");
   const sha256 = createHash("sha256");
   for await (const chunk of createReadStream(file)) {
@@ -413,6 +388,14 @@ function fail(errors) {
   if (errors.length === 0) return;
   for (const error of errors) console.error(`error: ${error}`);
   process.exit(1);
+}
+
+/** The tag's version, which must be the one stamped into tauri.conf.json for this build */
+function releaseVersion(tag) {
+  const version = versionFromTag(tag);
+  if (configVersion() !== version)
+    fail([`tauri.conf.json is ${configVersion()}, the tag is ${version}`]);
+  return version;
 }
 
 function run(command, args, options = {}) {
@@ -443,17 +426,8 @@ export function extractDesktopEntry(appImage) {
     const root = path.join(extracted, rootEntry);
     const apps = path.join(extracted, appsEntry);
     if (!existsSync(apps)) throw new Error(`The AppImage has no ${appsEntry}`);
-    let rootStat;
-    try {
-      rootStat = lstatSync(root);
-    } catch {
-      throw new Error(`The AppImage has no root ${rootEntry}`);
-    }
-    if (rootStat.isSymbolicLink() && !existsSync(root)) {
-      throw new Error(
-        `The AppImage's root ${rootEntry} points to ${readlinkSync(root)}, which it lacks`,
-      );
-    }
+    // existsSync follows the symlink, so a root entry pointing nowhere counts as missing
+    if (!existsSync(root)) throw new Error(`The AppImage has no root ${rootEntry}`);
     const text = readFileSync(root, "utf8");
     if (text !== readFileSync(apps, "utf8")) {
       throw new Error(`The AppImage's root ${rootEntry} differs from its ${appsEntry}`);
@@ -499,9 +473,7 @@ const commands = {
   },
 
   "release-env"(values) {
-    const version = versionFromTag(values.tag);
-    if (configVersion() !== version)
-      fail([`tauri.conf.json is ${configVersion()}, the tag is ${version}`]);
+    const version = releaseVersion(values.tag);
     const arch = resolveArch(values.arch ?? machine());
     const info = updateInformation(version, arch.name);
     const env = [
@@ -520,9 +492,7 @@ const commands = {
   },
 
   async zsync(values) {
-    const version = versionFromTag(values.tag);
-    if (configVersion() !== version)
-      fail([`tauri.conf.json is ${configVersion()}, the tag is ${version}`]);
+    const version = releaseVersion(values.tag);
     const bundleDir = path.resolve(values["bundle-dir"]);
     const appImageDir = path.join(bundleDir, "appimage");
     const { name, arch } = findAppImage(readdirSync(appImageDir), version);
@@ -549,7 +519,7 @@ const commands = {
     const output = `${appImage}.zsync`;
     const url = releaseDownloadUrl(values.tag, name);
     rmSync(output, { force: true });
-    run(values.zsyncmake ?? "zsyncmake", ["-u", url, "-o", output, appImage]);
+    run("zsyncmake", ["-u", url, "-o", output, appImage]);
     const hashes = await fileHashes(appImage);
     fail(
       checkZsyncHeader(parseZsyncHeader(readFileSync(output)), {
@@ -563,7 +533,7 @@ const commands = {
     // comes from the seed, so nothing is downloaded, and zsync checks the whole-file SHA-1
     const dir = mkdtempSync(path.join(tmpdir(), "yaak-zsync-"));
     try {
-      run(values.zsync ?? "zsync", ["-q", "-i", appImage, "-o", path.join(dir, name), output], {
+      run("zsync", ["-q", "-i", appImage, "-o", path.join(dir, name), output], {
         cwd: dir,
       });
       const rebuilt = await fileHashes(path.join(dir, name));
@@ -602,8 +572,6 @@ if (
       arch: { type: "string" },
       "bundle-dir": { type: "string", default: path.join(ROOT, "target/release/bundle") },
       assets: { type: "string" },
-      zsyncmake: { type: "string" },
-      zsync: { type: "string" },
     },
   });
   const command = commands[positionals[0]];

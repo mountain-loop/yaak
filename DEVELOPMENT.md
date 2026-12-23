@@ -91,9 +91,6 @@ Besides Yaak's own updater, Linux AppImages support AppImage managers and AppIma
   older stable release. AppManager still checks betas by version through
   `X-AppImage-UpdateURL`.
 
-The **AppImage dry run** in the Release App Artifacts workflow builds both architectures and runs the
-same checks without releasing.
-
 ## Lezer Grammar Generation
 
 ```sh

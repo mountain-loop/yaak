@@ -7,8 +7,6 @@ import { describe, expect, test } from "vitest";
 import {
   appImageDesktopEntry,
   appImageName,
-  archForElfMachine,
-  bufferReader,
   checkAppImageRuntime,
   checkDesktopEntry,
   checkReleaseAssets,
@@ -51,6 +49,8 @@ StartupWMClass=yaak-app-client
 Terminal=false
 Type=Application
 `;
+
+const bufferReader = (buffer) => (offset, length) => buffer.subarray(offset, offset + length);
 
 /** A minimal 64-bit little-endian ELF with a .upd_info section, like an AppImage runtime */
 function makeElf({ machine = 62, updInfo = "", sections = [".upd_info"], elfClass = 2 } = {}) {
@@ -112,14 +112,11 @@ describe("versions and architectures", () => {
     undefined,
   ])("rejects the tag %j", (tag) => expect(() => versionFromTag(tag)).toThrow());
 
-  test("architecture names from Rust, uname, Node and Debian resolve to the two AppImage arches", () => {
-    for (const name of ["x86_64", "amd64", "x64"]) expect(resolveArch(name).name).toBe("x86_64");
-    for (const name of ["aarch64", "arm64"]) expect(resolveArch(name).name).toBe("aarch64");
-    for (const name of ["armhf", "i686", "riscv64", "", undefined])
+  test("only the two architectures Yaak ships AppImages for resolve", () => {
+    expect(resolveArch("x86_64")).toMatchObject({ appImage: "amd64", elfMachine: 62 });
+    expect(resolveArch("aarch64")).toMatchObject({ appImage: "aarch64", elfMachine: 183 });
+    for (const name of ["amd64", "arm64", "armhf", "i686", "toString", "", undefined])
       expect(() => resolveArch(name)).toThrow();
-    expect(archForElfMachine(62).name).toBe("x86_64");
-    expect(archForElfMachine(183).name).toBe("aarch64");
-    expect(() => archForElfMachine(40)).toThrow();
   });
 });
 
@@ -245,13 +242,12 @@ mkdir -p squashfs-root/usr/share/applications
 case "$2" in
   yaak.desktop)
     case "${layout}" in
-      symlink|dangling) ln -sf usr/share/applications/yaak.desktop squashfs-root/yaak.desktop ;;
+      symlink|no-apps) ln -sf usr/share/applications/yaak.desktop squashfs-root/yaak.desktop ;;
+      dangling) ln -sf usr/share/applications/other.desktop squashfs-root/yaak.desktop ;;
       other) printf 'other\\n' > squashfs-root/yaak.desktop ;;
     esac ;;
   usr/share/applications/yaak.desktop)
-    [ "${layout}" = dangling ] || cp "${path.join(dir, "entry.desktop")}" squashfs-root/usr/share/applications/yaak.desktop ;;
-  '*.desktop')
-    [ "${layout}" = symlink ] && ln -sf usr/share/applications/yaak.desktop squashfs-root/yaak.desktop ;;
+    [ "${layout}" = no-apps ] || cp "${path.join(dir, "entry.desktop")}" squashfs-root/usr/share/applications/yaak.desktop ;;
 esac
 exit 0
 `,
@@ -278,7 +274,8 @@ describe.skipIf(process.platform === "win32")("extracting the AppImage's desktop
 
   test("an AppImage with no root entry, or one pointing nowhere, is refused", () => {
     expect(() => extract("none")).toThrow("has no root yaak.desktop");
-    expect(() => extract("dangling")).toThrow("has no usr/share/applications/yaak.desktop");
+    expect(() => extract("dangling")).toThrow("has no root yaak.desktop");
+    expect(() => extract("no-apps")).toThrow("has no usr/share/applications/yaak.desktop");
   });
 
   test("a root entry that differs from usr/share/applications's is refused", () => {
