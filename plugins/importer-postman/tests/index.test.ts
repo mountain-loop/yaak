@@ -183,6 +183,51 @@ describe("importer-postman", () => {
     ]);
   });
 
+  test("Imports GraphQL bodies as the query and variables that get sent", () => {
+    const query = "query Get($id: ID!) { node(id: $id) { id } }";
+    const importGraphQL = (graphql: Record<string, unknown>) =>
+      convertPostman(
+        JSON.stringify({
+          info: {
+            name: "GraphQL",
+            schema: "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+          },
+          item: [
+            {
+              name: "Request",
+              request: {
+                method: "POST",
+                url: "https://yaak.app/graphql",
+                body: { mode: "graphql", graphql },
+              },
+            },
+          ],
+        }),
+      )?.resources.httpRequests[0];
+
+    expect(importGraphQL({ query, variables: '{"id": "123"}' })).toEqual(
+      expect.objectContaining({
+        bodyType: "graphql",
+        body: { query, variables: '{"id": "123"}' },
+        headers: [{ name: "Content-Type", value: "application/json", enabled: true }],
+      }),
+    );
+
+    // Valid in Postman, but not JSON until the variable is rendered
+    expect(importGraphQL({ query, variables: '{"id": {{nodeId}}}' })?.body).toEqual({
+      query,
+      variables: '{"id": ${[nodeId]}}',
+    });
+
+    expect(importGraphQL({ query, variables: { id: "123" }, operationName: "Get" })?.body).toEqual({
+      query,
+      variables: '{\n  "id": "123"\n}',
+      operationName: "Get",
+    });
+
+    expect(importGraphQL({ query })?.body).toEqual({ query, variables: "" });
+  });
+
   test("Omits keys for items the collection never identified", () => {
     const result = convertPostman(
       JSON.stringify({
