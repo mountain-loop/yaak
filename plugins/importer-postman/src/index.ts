@@ -467,7 +467,7 @@ function importAuth(rawAuth: unknown): Pick<HttpRequest, "authentication" | "aut
 function importBody(rawBody: unknown): Pick<HttpRequest, "body" | "bodyType" | "headers"> {
   const body = toRecord(rawBody) as {
     mode: string;
-    graphql: { query?: string; variables?: string };
+    graphql?: { query?: string; variables?: unknown; operationName?: string };
     urlencoded?: { key?: string; value?: string; disabled?: boolean }[];
     formdata?: {
       key?: string;
@@ -481,6 +481,7 @@ function importBody(rawBody: unknown): Pick<HttpRequest, "body" | "bodyType" | "
     file?: { src?: string };
   };
   if (body.mode === "graphql") {
+    const variables = body.graphql?.variables ?? "";
     return {
       headers: [
         {
@@ -491,14 +492,10 @@ function importBody(rawBody: unknown): Pick<HttpRequest, "body" | "bodyType" | "
       ],
       bodyType: "graphql",
       body: {
-        text: JSON.stringify(
-          {
-            query: body.graphql?.query || "",
-            variables: parseJSONToRecord(body.graphql?.variables || "{}"),
-          },
-          null,
-          2,
-        ),
+        query: body.graphql?.query ?? "",
+        // Not parsed, since an unquoted {{variable}} makes it invalid JSON until it's rendered
+        variables: typeof variables === "string" ? variables : JSON.stringify(variables, null, 2),
+        operationName: body.graphql?.operationName,
       },
     };
   }
