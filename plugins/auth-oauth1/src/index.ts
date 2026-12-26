@@ -1,5 +1,10 @@
 import crypto from "node:crypto";
-import type { Context, GetHttpAuthenticationConfigRequest, PluginDefinition } from "@yaakapp/api";
+import type {
+  CallHttpAuthenticationRequest,
+  Context,
+  GetHttpAuthenticationConfigRequest,
+  PluginDefinition,
+} from "@yaakapp/api";
 import OAuth from "oauth-1.0a";
 
 const signatures = {
@@ -110,7 +115,7 @@ export const plugin: PluginDefinition = {
 
     onApply(
       _ctx,
-      { values, method, url },
+      { values, method, url, headers, body },
     ): {
       setHeaders?: { name: string; value: string }[];
       setQueryParameters?: { name: string; value: string }[];
@@ -141,15 +146,19 @@ export const plugin: PluginDefinition = {
         data: Record<string, string | string[]>;
       } = {
         method,
-        url: requestUrl.toString(),
+        // No query here: oauth-1.0a would parse it again over `data`, undecoded
+        url: requestUrl.origin + requestUrl.pathname,
         includeBodyHash: false,
         data: {},
       };
 
-      // (1) Include existing query params in signature base string
-      for (const key of requestUrl.searchParams.keys()) {
-        if (key.startsWith("oauth_")) continue;
-        const all = requestUrl.searchParams.getAll(key);
+      // (1) Include query params and form body params in signature base string (RFC 5849 3.4.1.3.1)
+      const params = new URLSearchParams([
+        ...requestUrl.searchParams,
+        ...formBodyParams(headers, body),
+      ]);
+      for (const key of params.keys()) {
+        const all = params.getAll(key);
         const first = all[0];
         if (first == null) continue;
         requestData.data[key] = all.length > 1 ? all : first;
@@ -184,6 +193,16 @@ export const plugin: PluginDefinition = {
     },
   },
 };
+
+function formBodyParams(
+  headers: CallHttpAuthenticationRequest["headers"],
+  body: CallHttpAuthenticationRequest["body"],
+) {
+  if (!body) return new URLSearchParams();
+  const contentType = headers.find((h) => h.name.toLowerCase() === "content-type")?.value;
+  const mimeType = contentType?.split(";")[0]?.trim().toLowerCase();
+  return new URLSearchParams(mimeType === "application/x-www-form-urlencoded" ? body : "");
+}
 
 function hashFunction(signatureMethod: SigMethod) {
   switch (signatureMethod) {
