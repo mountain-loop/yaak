@@ -73,7 +73,7 @@ export async function convert(request: Partial<GrpcRequest>, allProtoFiles: stri
     if (request.authenticationType === "basic") {
       const user = request.authentication?.username ?? "";
       const pass = request.authentication?.password ?? "";
-      const encoded = btoa(`${user}:${pass}`);
+      const encoded = Buffer.from(`${user}:${pass}`).toString("base64");
       xs.push("-H", quote(`Authorization: Basic ${encoded}`));
       xs.push(NEWLINE);
     } else if (request.authenticationType === "bearer") {

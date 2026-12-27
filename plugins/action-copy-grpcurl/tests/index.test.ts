@@ -43,6 +43,23 @@ describe("exporter-curl", () => {
     ).toEqual([`grpcurl -H 'Authorization: Basic dXNlcjpwYXNz'`, "yaak.app"].join(" \\\n  "));
   });
 
+  test("Basic auth with non-Latin1 UTF-8 credentials", async () => {
+    const expected = Buffer.from("josé:páss€").toString("base64");
+    expect(
+      await convert(
+        {
+          url: "https://yaak.app",
+          authenticationType: "basic",
+          authentication: {
+            username: "josé",
+            password: "páss€",
+          },
+        },
+        [],
+      ),
+    ).toEqual([`grpcurl -H 'Authorization: Basic ${expected}'`, "yaak.app"].join(" \\\n  "));
+  });
+
   test("API key auth", async () => {
     expect(
       await convert(
