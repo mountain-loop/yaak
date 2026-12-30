@@ -9,6 +9,17 @@ import type {
 } from "@yaakapp/api";
 import type { ImportPluginResponse } from "@yaakapp/api/lib/plugins/ImporterPlugin";
 
+// Postman's dynamic variables that a Yaak template function reproduces exactly.
+// Keep in sync with the same table in the importer-postman plugin.
+const POSTMAN_DYNAMIC_VARIABLES: Record<string, string> = {
+  $guid: "uuid.v4()",
+  $randomUUID: "uuid.v4()",
+  $timestamp: "timestamp.unix()",
+  $isoTimestamp: "timestamp.iso8601()",
+  // Postman's $randomInt is an integer from 0 to 1000
+  $randomInt: "random.range(min='0',max='1000',decimals='0')",
+};
+
 type AtLeast<T, K extends keyof T> = Partial<T> & Pick<T, K>;
 
 interface ExportResources {
@@ -102,7 +113,14 @@ function toArray<T>(value: unknown): T[] {
 /** Recursively render all nested object properties */
 function convertTemplateSyntax<T>(obj: T): T {
   if (typeof obj === "string") {
-    return obj.replace(/{{\s*(_\.)?([^}]*)\s*}}/g, (_m, _dot, expr) => `\${[${expr.trim()}]}`) as T;
+    return obj.replace(/{{\s*(_\.)?([^}]*)\s*}}/g, (_m, _dot, expr) => {
+      const name = String(expr).trim();
+      // hasOwn, so an environment using {{constructor}} doesn't reach Object.prototype
+      if (Object.hasOwn(POSTMAN_DYNAMIC_VARIABLES, name)) {
+        return `\${[${POSTMAN_DYNAMIC_VARIABLES[name]}]}`;
+      }
+      return `\${[${name}]}`;
+    }) as T;
   }
   if (Array.isArray(obj) && obj != null) {
     return obj.map(convertTemplateSyntax) as T;
