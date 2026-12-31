@@ -405,6 +405,7 @@ async fn build_multipart_body(
         }
 
         has_content = true;
+        let name = escape_multipart_param(name);
 
         // Add boundary delimiter
         let boundary_bytes = format!("--{}\r\n", boundary).into_bytes();
@@ -449,6 +450,7 @@ async fn build_multipart_body(
             } else {
                 filename
             };
+            let filename = escape_multipart_param(filename);
 
             // Add content type
             let mime_type = if !content_type.is_empty() {
@@ -482,7 +484,7 @@ async fn build_multipart_body(
         total_size += final_boundary.len();
         readers.push(ReaderType::Bytes(final_boundary));
 
-        let content_type = format!("multipart/form-data; boundary={}", boundary);
+        let content_type = format!("multipart/form-data; boundary={}", quote_boundary(&boundary));
         let stream = ChainedReader::new(readers);
         Ok((
             Some(SendableBodyWithMeta::Stream {
@@ -504,10 +506,26 @@ fn extract_boundary_from_headers(headers: &Vec<(String, String)>) -> String {
             // Extract boundary from the Content-Type header (e.g., "multipart/form-data; boundary=xyz")
             h.1.split(';')
                 .find(|part| part.trim().starts_with("boundary="))
-                .and_then(|boundary_part| boundary_part.split('=').nth(1))
-                .map(|b| b.trim().to_string())
+                .and_then(|boundary_part| boundary_part.split_once('='))
+                // The quotes belong to the header, not to the boundary
+                .map(|(_, b)| b.trim().trim_matches('"').to_string())
         })
         .unwrap_or_else(|| MULTIPART_BOUNDARY.to_string())
+}
+
+/// Quote a boundary if it has characters that are valid in one but not in a bare header parameter
+fn quote_boundary(boundary: &str) -> String {
+    if boundary.contains([' ', '(', ')', ',', '/', ':', '=', '?']) {
+        format!("\"{}\"", boundary)
+    } else {
+        boundary.to_string()
+    }
+}
+
+/// Escape a field name or filename the way browsers do, so that it can't end the quoted value
+/// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#multipart-form-data
+fn escape_multipart_param(value: &str) -> String {
+    value.replace('\r', "%0D").replace('\n', "%0A").replace('"', "%22")
 }
 
 #[cfg(test)]
@@ -1235,6 +1253,78 @@ mod tests {
             content_type.unwrap(),
             format!("multipart/form-data; boundary={}", MULTIPART_BOUNDARY)
         );
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_multipart_body_escapes_names_and_filenames() -> Result<()> {
+        let mut body = BTreeMap::new();
+        body.insert(
+            "form".to_string(),
+            json!([
+                { "name": "meta[\"a\"]", "value": "say \"hi\"\r\n", "file": "" },
+                { "name": "line\r\nbreak", "file": "./tests/test.txt", "filename": "5\" pipe é\\.txt" },
+            ]),
+        );
+
+        let (result, _) = build_multipart_body(&body, &vec![]).await?;
+
+        match result {
+            Some(SendableBodyWithMeta::Stream { data: mut stream, content_length }) => {
+                let mut buf = Vec::new();
+                use tokio::io::AsyncReadExt;
+                stream.read_to_end(&mut buf).await.expect("Failed to read stream");
+                let body_str = String::from_utf8_lossy(&buf);
+                assert_eq!(
+                    body_str,
+                    "--------YaakFormBoundary\r\nContent-Disposition: form-data; name=\"meta[%22a%22]\"\r\n\r\nsay \"hi\"\r\n\r\n--------YaakFormBoundary\r\nContent-Disposition: form-data; name=\"line%0D%0Abreak\"; filename=\"5%22 pipe é\\.txt\"\r\nContent-Type: text/plain\r\n\r\nThis is a test file!\n\r\n--------YaakFormBoundary--\r\n"
+                );
+                assert_eq!(content_length, Some(body_str.len()));
+            }
+            _ => panic!("Expected Some(SendableBody::Stream)"),
+        }
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_multipart_body_boundary_from_header() -> Result<()> {
+        let mut body = BTreeMap::new();
+        body.insert("form".to_string(), json!([{ "name": "a", "value": "1", "file": "" }]));
+
+        // (boundary in the request's header, boundary in the body, boundary in the sent header)
+        for (given, delimiter, sent) in [
+            ("abc", "abc", "abc"),
+            ("\"abc\"", "abc", "abc"),
+            ("\"abc\"; charset=utf-8", "abc", "abc"),
+            ("\"a b\"", "a b", "\"a b\""),
+            ("\"=_a=b\"", "=_a=b", "\"=_a=b\""),
+            ("a=b", "a=b", "\"a=b\""),
+            // Not valid in a boundary, sent as typed
+            ("a\\b", "a\\b", "a\\b"),
+        ] {
+            let headers = vec![(
+                "Content-Type".to_string(),
+                format!("multipart/form-data; boundary={}", given),
+            )];
+            let (result, content_type) = build_multipart_body(&body, &headers).await?;
+
+            let Some(SendableBodyWithMeta::Stream { data: mut stream, .. }) = result else {
+                panic!("Expected Some(SendableBody::Stream)");
+            };
+            let mut buf = Vec::new();
+            use tokio::io::AsyncReadExt;
+            stream.read_to_end(&mut buf).await.expect("Failed to read stream");
+            assert_eq!(
+                String::from_utf8_lossy(&buf),
+                format!(
+                    "--{delimiter}\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n--{delimiter}--\r\n"
+                ),
+                "boundary={given}",
+            );
+            assert_eq!(content_type, Some(format!("multipart/form-data; boundary={sent}")));
+        }
 
         Ok(())
     }
