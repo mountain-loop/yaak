@@ -181,6 +181,16 @@ impl<S: HttpSender> HttpTransaction<S> {
                 return Ok(response);
             }
 
+            // Without somewhere to go next, the redirect itself is the final response. Failing here
+            // would hide its headers and body, which are all the server had to say.
+            let next_url = match Self::redirect_target(&current_url, &response.headers) {
+                Ok(url) => url,
+                Err(reason) => {
+                    send_event(HttpResponseEvent::Info(format!("Not redirecting: {reason}")));
+                    return Ok(response);
+                }
+            };
+
             // Check if we've exceeded max redirects
             if redirect_count >= self.max_redirects {
                 // Drain the response before returning error
@@ -191,20 +201,7 @@ impl<S: HttpSender> HttpTransaction<S> {
                 )));
             }
 
-            // Extract Location header before draining (headers are available immediately)
-            // HTTP headers are case-insensitive, so we need to search for any casing
-            let location = response
-                .headers
-                .iter()
-                .find(|(k, _)| k.eq_ignore_ascii_case("location"))
-                .map(|(_, v)| v.clone())
-                .ok_or_else(|| {
-                    crate::error::Error::RequestError(
-                        "Redirect response missing Location header".to_string(),
-                    )
-                })?;
-
-            // Also get status before draining
+            // Get status before draining
             let status = response.status;
 
             send_event(HttpResponseEvent::Info("Ignoring the response body".to_string()));
@@ -213,13 +210,7 @@ impl<S: HttpSender> HttpTransaction<S> {
             response.drain().await?;
 
             // Update the request URL
-            let previous_url = current_url.clone();
-            current_url = Url::parse(&current_url)
-                .and_then(|url| url.join(&location))
-                .map_err(|e| {
-                    crate::error::Error::RequestError(format!("Invalid redirect URL: {}", e))
-                })?
-                .to_string();
+            let previous_url = std::mem::replace(&mut current_url, next_url);
 
             // Determine redirect behavior based on status code and method
             let behavior = if status == 303 {
@@ -281,6 +272,30 @@ impl<S: HttpSender> HttpTransaction<S> {
             });
 
             redirect_count += 1;
+        }
+    }
+
+    /// Resolve the URL a redirect response points at, or the reason it can't be followed: S3
+    /// answers a request for a bucket in another region with a 301 that has no Location, and OAuth
+    /// servers redirect native apps to their own scheme (`myapp://callback?code=...`).
+    fn redirect_target(
+        current_url: &str,
+        headers: &[(String, String)],
+    ) -> std::result::Result<String, String> {
+        // HTTP headers are case-insensitive, so we need to search for any casing
+        let (_, location) = headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("location"))
+            .ok_or("the response has no Location header")?;
+
+        let url = Url::parse(current_url)
+            .and_then(|url| url.join(location))
+            .map_err(|e| format!("the Location header is invalid: {e}"))?;
+
+        match url.scheme() {
+            "http" | "https" => Ok(url.to_string()),
+            scheme if url.has_authority() => Err(format!("{scheme}:// is not an HTTP URL")),
+            scheme => Err(format!("{scheme}: is not an HTTP URL")),
         }
     }
 
@@ -511,6 +526,109 @@ mod tests {
             assert_eq!(requests.len(), 2);
             assert_eq!(requests[1].url, expected, "Location: {location}, base: {initial}");
         }
+    }
+
+    #[tokio::test]
+    async fn test_redirect_that_cannot_be_followed_is_the_response() {
+        for (status, location, reason) in [
+            (301, None, "Not redirecting: the response has no Location header"),
+            (307, None, "Not redirecting: the response has no Location header"),
+            (
+                302,
+                Some("myapp://callback?code=abc"),
+                "Not redirecting: myapp:// is not an HTTP URL",
+            ),
+            (302, Some("mailto:help@example.com"), "Not redirecting: mailto: is not an HTTP URL"),
+            (
+                302,
+                Some("http://[bad"),
+                "Not redirecting: the Location header is invalid: invalid IPv6 address",
+            ),
+        ] {
+            let mut headers = vec![("Set-Cookie".to_string(), "seen=1".to_string())];
+            headers.extend(location.map(|l| ("location".to_string(), l.to_string())));
+            let sender = MockSender::new(vec![MockResponse {
+                status,
+                headers: headers.clone(),
+                body: b"<Code>PermanentRedirect</Code>".to_vec(),
+            }]);
+            let captured = sender.captured_requests.clone();
+            let cookie_store = CookieStore::new();
+            let transaction = HttpTransaction::with_cookie_store(sender, cookie_store.clone());
+            let request = SendableHttpRequest {
+                url: "https://example.com/start".to_string(),
+                method: "GET".to_string(),
+                options: crate::types::SendableHttpRequestOptions {
+                    follow_redirects: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+
+            let (_tx, rx) = tokio::sync::watch::channel(false);
+            let (event_tx, mut event_rx) = mpsc::channel(100);
+            let result = transaction
+                .execute_with_cancellation(request, rx, event_tx)
+                .await
+                .unwrap_or_else(|e| panic!("{status} to {location:?} failed: {e}"));
+
+            assert_eq!(result.status, status);
+            assert_eq!(result.headers, headers);
+            let (body, _) = result.bytes().await.unwrap();
+            assert_eq!(body, b"<Code>PermanentRedirect</Code>");
+            assert_eq!(captured.lock().await.len(), 1);
+            assert_eq!(cookie_store.get_all_cookies().len(), 1);
+
+            let mut events = Vec::new();
+            while let Ok(event) = event_rx.try_recv() {
+                events.push(event);
+            }
+            assert!(
+                matches!(events.as_slice(), [HttpResponseEvent::Info(message)] if message == reason),
+                "{status} to {location:?}: {events:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_redirect_that_cannot_be_followed_after_other_redirects() {
+        // The last hop allowed by the limit isn't another redirect to follow, so it isn't an error
+        let sender = MockSender::new(vec![
+            MockResponse {
+                status: 302,
+                headers: vec![("Location".to_string(), "/authorize".to_string())],
+                body: vec![],
+            },
+            MockResponse {
+                status: 302,
+                headers: vec![("Location".to_string(), "myapp://callback?code=abc".to_string())],
+                body: vec![],
+            },
+        ]);
+        let captured = sender.captured_requests.clone();
+        let transaction = HttpTransaction::with_max_redirects(sender, 1);
+        let request = SendableHttpRequest {
+            url: "https://example.com/login".to_string(),
+            method: "GET".to_string(),
+            options: crate::types::SendableHttpRequestOptions {
+                follow_redirects: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let (_tx, rx) = tokio::sync::watch::channel(false);
+        let (event_tx, _event_rx) = mpsc::channel(100);
+        let result = transaction.execute_with_cancellation(request, rx, event_tx).await.unwrap();
+
+        assert_eq!(result.status, 302);
+        assert_eq!(
+            result.headers,
+            vec![("Location".to_string(), "myapp://callback?code=abc".to_string())]
+        );
+        let requests = captured.lock().await;
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[1].url, "https://example.com/authorize");
     }
 
     #[tokio::test]
