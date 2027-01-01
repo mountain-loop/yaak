@@ -192,7 +192,7 @@ describe("Bruno OpenCollection importer", () => {
 describe("request conversion", () => {
   test.each([
     ["json", "application/json", "application/json"],
-    ["xml", "application/xml", "application/xml"],
+    ["xml", "text/xml", "application/xml"],
     ["text", "other", "text/plain"],
     ["sparql", "other", "application/sparql-query"],
   ])("imports %s bodies with a default content type", (type, bodyType, contentType) => {
