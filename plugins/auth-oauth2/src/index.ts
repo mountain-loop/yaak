@@ -397,7 +397,7 @@ export const plugin: PluginDefinition = {
           },
           {
             type: "text",
-            name: "pkceCodeChallenge",
+            name: "pkceCodeVerifier",
             label: "Code Verifier",
             placeholder: "Automatically generated when not set",
             optional: true,
