@@ -37,7 +37,7 @@ export function body(
   }
   const types: Record<string, [string, string]> = {
     json: ["application/json", "application/json"],
-    xml: ["application/xml", "application/xml"],
+    xml: ["text/xml", "application/xml"],
     text: ["other", "text/plain"],
     sparql: ["other", "application/sparql-query"],
   };
